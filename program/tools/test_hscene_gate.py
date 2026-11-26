@@ -18,16 +18,28 @@ DAILY = [
 ]
 
 SPECIAL = [
-    [{"role": "assistant", "content": "んっ…だめ、そこ…っ", "zh": "嗯…不行，那里…"}],
     [{"role": "assistant", "content": "はぁっ…まだ、いってる…っ", "zh": "哈…还在去…"}],
-    [{"role": "user", "content": "腰を上げて", "zh": "抬起腰"},
-     {"role": "assistant", "content": "むり…っ、うごけない…", "zh": "不行…动不了…"}],
     # 实测漏判过的一句：露骨词只在中文那侧（日语原文是拟声）
     [{"role": "user", "content": "嗯？（把手指伸入她的阴道浅浅抽插）"},
      {"role": "assistant", "content": "…ん、ぁ…っ、や、やだ…っ", "zh": "…嗯、啊…不、不要…"}],
     # 露骨词只在日语那侧（中文字幕被洗白）
     [{"role": "assistant", "content": "……", "zh": "……",
       "ja": "…ん、ぁ…っ、中出し、して…っ、精液、いっぱい…"}],
+    # 行为本体写在旁白里
+    [{"role": "assistant", "content": "（他把她按在墙上，缓缓插入）", "narr": True}],
+]
+
+# 2026-11-24 用户要求「只有检测到发生性行为时才用 H 参考」：
+# 下面这些都只有**气氛**、没有行为本体，应该判否（用角色原本的情绪参考）。
+MAYBE = [
+    [{"role": "assistant", "content": "んっ…だめ、そこ…っ", "zh": "嗯…不行，那里…"}],
+    [{"role": "user", "content": "腰を上げて", "zh": "抬起腰"},
+     {"role": "assistant", "content": "むり…っ、うごけない…", "zh": "不行…动不了…"}],
+    [{"role": "assistant", "content": "んっ…だめ…ここ、だめ…", "zh": "嗯…不行…这里不行…"}],
+    [{"role": "assistant", "content": "……胸のボタン、取れちゃった", "zh": "……胸口的纽扣掉了"}],
+    [{"role": "assistant", "content": "腰、ちょっと痛いかも", "zh": "腰好像有点疼"}],
+    [{"role": "user", "content": "抱きしめてもいい？"},
+     {"role": "assistant", "content": "……ばか。はやく", "zh": "……笨蛋。快点"}],
 ]
 
 bad = 0
@@ -44,6 +56,14 @@ for msgs in SPECIAL:
     r = hscene.is_intimate(msgs)
     tag = "ok " if r else "漏判"
     if not r:
+        bad += 1
+    print("  %s %s" % (tag, msgs[-1]["content"][:24]))
+
+print("— 模糊句（宁可不判 H）—")
+for msgs in MAYBE:
+    r = hscene.is_intimate(msgs)
+    tag = "ok " if not r else "误判"
+    if r:
         bad += 1
     print("  %s %s" % (tag, msgs[-1]["content"][:24]))
 
@@ -69,7 +89,13 @@ print("— 场面 → 情绪参考（effective_emotion）—")
 hscene.reset()
 if hscene.effective_emotion("calm") != "calm":
     print("  误判：还没判定场面就改了标签"); bad += 1
+if hscene.effective_emotion("H") != "calm":
+    print("  误判：没判定场面时 H 标签没降级"); bad += 1
 hscene.set_last(True)
+# 2026-11-24 回归：场面=是且标签=H 必须**保持 H**
+# （api_tts 以前多写了一个 elif，把这个场景也降成 calm，导致"该 H 时不 H"）
+if hscene.effective_emotion("H") != "H":
+    print("  错：场面=是时 H 标签被降级了（api_tts 那个 bug 又回来了）"); bad += 1
 for emo, want in (("calm", "H"), ("soft", "H"), ("毒舌", "H"), ("H", "H")):
     got = hscene.effective_emotion(emo)
     tag = "ok " if got == want else "错"

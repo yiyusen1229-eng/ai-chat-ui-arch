@@ -5,6 +5,36 @@
   var WA2 = window.WA2 = window.WA2 || {};
   var $ = (WA2.util && WA2.util.$) || function (id) { return document.getElementById(id); };
 
+  /* 剧情里新增小物件时，先单独弹一个「获得道具」的动效，再换立绘 */
+  function showItemGet(spec) {
+    try {
+      var name = String(spec || "").split(/[:：]/).pop() || String(spec || "");
+      var el = document.getElementById("itemGetLayer");
+      if (!el) {
+        el = document.createElement("div");
+        el.id = "itemGetLayer";
+        document.body.appendChild(el);
+      }
+      el.textContent = "获得　" + name;
+      el.style.cssText = "position:fixed;left:50%;top:36%;transform:translate(-50%,-50%);" +
+        "padding:12px 26px;border-radius:14px;background:rgba(6,26,36,.78);" +
+        "border:1px solid rgba(120,230,255,.85);color:#dff8ff;font-size:20px;" +
+        "letter-spacing:2px;box-shadow:0 0 26px rgba(80,220,255,.6);opacity:0;" +
+        "z-index:9999;pointer-events:none;white-space:nowrap";
+      if (el.animate) {
+        el.animate([
+          { opacity: 0, transform: "translate(-50%,-50%) scale(.7)" },
+          { opacity: 1, transform: "translate(-50%,-50%) scale(1.06)", offset: .28 },
+          { opacity: 1, transform: "translate(-50%,-50%) scale(1)", offset: .72 },
+          { opacity: 0, transform: "translate(-50%,-46%) scale(1.02)" }
+        ], { duration: 1400, easing: "ease-out" });
+      } else {
+        el.style.opacity = "1";
+        setTimeout(function () { el.style.opacity = "0"; }, 1200);
+      }
+    } catch (e) {}
+  }
+
   /* 渲染一条后端回复：更新历史/立绘/BGM/语音，返回「语音播完」的 Promise。
      自动续说也走这里（先 generateContinue 预生成，再 renderQueued 显示）。 */
   async function applyServerReply(d) {
@@ -27,6 +57,13 @@
     window.__lastEmo = (d.emotion || "").trim();   // 服务端给的情绪标签
     window.__nextScene = (d.bg || "").trim();      // 服务端已按文件名标签匹配好；没匹配上就是空
     window.__nextOutfit = (d.outfit || "").trim(); // 只有明确换衣服才有值
+    /* 已装备物件清单（后端维护，每轮带回来）：换套装时要一起带过去，
+       否则装备换套衣服就丢了。空数组也是有意义的状态（装备都摘掉了）。 */
+    if (d && d.items) { try { WA2.state.items = (d.items || []).slice(); } catch (e) {} }
+    /* 装备状态是持久的：后端每轮带回来，戴上了就一直是戴着 */
+    if (d && d.collar !== undefined && d.collar !== null) {
+      try { WA2.state.collar = !!d.collar; } catch (e) {}
+    }
     var _isNarr = (d.line_type === "narr");
     var _speaker = (d.speaker || "").trim();
     /* 角色 id：立绘和音色都按它找（speaker 只负责显示名字）。
@@ -140,9 +177,24 @@
           }
           window.__nextScene = "";
           window.__nextOutfit = "";
+          /* 新衣服是本地 AI 刚生成的：索引里还没有，先重拉索引再按新衣服重画 */
+          var _reloadedOutfit = false;
+          if (d && d.outfit_new && WA2.sprite && WA2.sprite.reloadWithOutfit) {
+            try {
+              _reloadedOutfit = true;
+              WA2.sprite.reloadWithOutfit((WA2.session && WA2.session.currentBg ? WA2.session.currentBg() : "") || "classroom", mood, _want);
+            } catch (e) { _reloadedOutfit = false; }
+          }
+          /* 剧情里新增小物件：先弹「获得道具」动效，延迟一会儿再换立绘（像获得道具再显示新形象） */
+          var _itemDelay = false;
+          if (d && d.item) {
+            _itemDelay = true;
+            try { showItemGet(d.item); } catch (e) {}
+          }
           /* 多角色：立绘跟着说话人走（没有立绘的角色保持原样）。
              换角色要等服装表拉到再画，否则画的时候用的还是上一位的表。 */
           var _spriteFor = function (cb) {
+            if (_reloadedOutfit) { if (cb) cb(); return; }
             try {
               if (WA2.sprite && WA2.sprite.useCharacter) {
                 var _ownNow = (typeof CHAR_NAME !== "undefined" && CHAR_NAME) ? String(CHAR_NAME) : "";
@@ -160,7 +212,12 @@
           var _drawSprite = function () {
             setSpriteByScene((WA2.session && WA2.session.currentBg ? WA2.session.currentBg() : "") || "classroom", mood, true, _want);
           };
-          _spriteFor(_drawSprite);
+          if (_itemDelay) {
+            /* 道具动效 1.4s 后再换立绘 */
+            setTimeout(function () { try { _spriteFor(_drawSprite); } catch (e) {} }, 1400);
+          } else {
+            _spriteFor(_drawSprite);
+          }
           try {
             var _plate = document.getElementById("namePlate");
             if (_plate) {
@@ -315,6 +372,13 @@
       var _bgNow = (WA2.session && WA2.session.currentBg) ? WA2.session.currentBg() : "";
       if (_bgNow) body.bg = _bgNow;
       if (WA2.state.outfit) body.outfit = WA2.state.outfit;
+      /* 已装备物件：每轮随请求带给后端，后端按当前套装返回最新清单 */
+      if (WA2.state.items && WA2.state.items.length) body.items = WA2.state.items.slice();
+      /* 装备标记状态：显式传 0/1，后端就以它为准（避免"最近两句没提"就丢掉） */
+      body.collar = WA2.state.collar ? 1 : 0;
+      /* 当前是不是成人场面：重启后后端 hscene 状态是空的，续说轮要靠这个播种，
+         否则「H 判定=否」→ 情绪被纠正成 calm → H 语音变平静（2026-11-25 用户报"又出问题"） */
+      try { body.hscene = (document.body.dataset.hscene === "1") ? 1 : 0; } catch (e) {}
       try { var _pm = localStorage.getItem("app_period") || "auto"; if (_pm !== "auto") body.period = _pm; } catch (e) {}
       return body;
     })()),
@@ -339,6 +403,7 @@
     window.__nextOutfit = "";
     window.__lastThinking = "";
     window.__lastAction = "";
+    try { WA2.state.items = []; WA2.state.collar = false; } catch (e) {}
     return true;
   }
 
@@ -367,6 +432,9 @@
           var _bgNow2 = (WA2.session && WA2.session.currentBg) ? WA2.session.currentBg() : "";
           if (_bgNow2) b.bg = _bgNow2;
           if (WA2.state.outfit) b.outfit = WA2.state.outfit;
+          if (WA2.state.items && WA2.state.items.length) b.items = WA2.state.items.slice();
+          b.collar = WA2.state.collar ? 1 : 0;
+          try { b.hscene = (document.body.dataset.hscene === "1") ? 1 : 0; } catch (e) {}
           try { var _pm = localStorage.getItem("app_period") || "auto"; if (_pm !== "auto") b.period = _pm; } catch (e) {}
           return b;
         })())

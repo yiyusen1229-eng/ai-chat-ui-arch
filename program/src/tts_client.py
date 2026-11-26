@@ -1351,6 +1351,27 @@ def _name_pairs():
         return []
 
 
+def _smooth_ja(text):
+    """日语朗读前的「去读点」清理（2026-11-24 用户报「一句词一段词地吐」）。
+
+    模型写的日语几乎每个词后面都带「、」（"宝物、ね。……そう、呼べるのは、まだ、先の話だろ"），
+    GPT-SoVITS 把「、」当停顿、cut5 又会按标点切段 —— 于是一句话被切成十几个碎片，
+    每段之间还插 fragment_interval 的静音，听起来就是"一顿一顿地吐词"。
+    实测同一句（32 字）：
+        原句 cut5  → 12.9 秒，11 段长停顿（共 5.6 秒）
+        去读点 cut5 → 6.3 秒，3 段停顿（共 1.2 秒）
+    所以合成前把词间读点去掉；句末「。！？」和「……」留着（那是句间停顿，正常）。
+    """
+    if not text:
+        return text
+    s = text.replace("、", "").replace("，", "").replace(",", "")
+    # 连续句子标点收敛（"。。。！"→"。"），别让模型在那里拖长
+    s = re.sub(r"[。．!?！？]{2,}", lambda m: m.group(0)[0], s)
+    # 日文里的空格会让模型断词，去掉（换行也同样处理）
+    s = re.sub(r"[ \t\r\n]+", "", s)
+    return s
+
+
 def normalize_ja_names(text):
     """按角色 pronunciation.json 把名字换成假名；界面文字不变。"""
     if not text:
@@ -1409,6 +1430,7 @@ def _synthesize_inner(text, lang, timeout, emo, port=0):
         return None
     if lang == "ja":
         text = normalize_ja_names(text)
+        text = _smooth_ja(text)          # 去词间读点：不然一句被切成十几段（见函数注释）
     # 兜底：模型把 H 场面的拟声句标成了 calm/soft，这里按句子本身纠正
     if emo in ("calm", "soft", "neutral", "calm(平静)", "soft(温柔)", ""):
         if _looks_like_moan(text):
@@ -1487,8 +1509,13 @@ def _synthesize_inner(text, lang, timeout, emo, port=0):
                 "top_k": prm["top_k"],
                 "top_p": prm["top_p"],
                 "temperature": prm["temperature"],
-                # 短句整句合成：cut5 会把「〜して、〜」从词中间切开，被切断的实词会丢
-                "text_split_method": ("cut0" if len(text) <= 40 else "cut5"),
+                # 短句整句合成：cut5 会把「〜して、〜」从词中间切开，被切断的实词会丢。
+                # 2026-11-24：日语已经在上游去掉词间读点（_smooth_ja），这里只剩句末标点，
+                # 用 cut5 按句子切、再配 0.15 的句间停顿，比原来 0.3 的一顿一顿更连贯。
+                "text_split_method": (
+                    "cut5" if (lang == "ja" and re.search(r"[。！？]", text))
+                    else ("cut0" if len(text) <= 40 else "cut5")),
+                "fragment_interval": 0.15,
                 "batch_size": 1,
                 "speed_factor": prm["speed_factor"],
             })

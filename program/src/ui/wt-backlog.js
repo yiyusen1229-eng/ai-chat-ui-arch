@@ -5,6 +5,21 @@
   var WA2 = window.WA2 = window.WA2 || {};
   var $ = (WA2.util && WA2.util.$) || function (id) { return document.getElementById(id); };
 
+  /* 回想里的语音图标：
+       icon_her.png       白气泡「…」（可重播）
+       icon_her_hover.png 白气泡+绿色播放三角（悬停 / **正在播放**）
+     2026-11-24：用户要求「播放期间左边这个符号要持续显示为绿色播放符号」——
+     以前只在鼠标悬停时换成播放图标，一移开就变回「…」，看不出这句正在放。 */
+  var ICON_HER = "assets/ui/history/icon_her.png";
+  var ICON_PLAY = "assets/ui/history/icon_her_hover.png";
+
+  function _setRowIcon(row, src) {
+    try {
+      var im = row && row.querySelector(".ico img");
+      if (im && im.getAttribute("src") !== src) im.src = src;
+    } catch (e) {}
+  }
+
   /* 把「这句当初合成语音用的参数」记到最后一条她的行上。
    调用方（wt-chat）在语音请求发出后调用一次即可。 */
   function setVoiceOnLast(req) {
@@ -43,8 +58,7 @@
     /* 图标取自 sys_00031：灰气泡=用户（无语音）、白气泡=和纱、白气泡+播放三角=悬停 */
     /* 旁白没有语音、也不该有播放入口（以前旁白也挂了播放键，点了会把中文当日语念） */
     const canReplay = (role === "assistant") && !narr && !!raw && !!window.__voiceOk;
-    ic.src = "assets/ui/history/" + (canReplay ? "icon_her" : "icon_me") + ".png";
-    ico.appendChild(ic);
+    ic.src = "assets/ui/history/" + (canReplay ? "icon_her" : "icon_me") + ".png";    ico.appendChild(ic);
     const body = document.createElement("div");
     body.className = "body";
     const who = document.createElement("span");
@@ -75,12 +89,15 @@
       ico.style.cursor = "pointer";
       ico.title = "重播这句的语音";
       ico.addEventListener("mouseenter", function () {
-        ic.src = "assets/ui/history/icon_her_hover.png";
+        _setRowIcon(d, ICON_PLAY);
         setRowHighlight(d, true);
       });
       ico.addEventListener("mouseleave", function () {
-        ic.src = "assets/ui/history/icon_her.png";
-        if (d.dataset.playing !== "1") setRowHighlight(d, false);
+        /* 正在播放：保持绿色播放图标 + 高亮，别因为鼠标移开就变回「…」 */
+        if (d.dataset.playing !== "1") {
+          _setRowIcon(d, ICON_HER);
+          setRowHighlight(d, false);
+        }
       });
       ico.addEventListener("click", function (e) {
         e.stopPropagation();
@@ -112,12 +129,13 @@
     if (backlogPlayingRow && backlogPlayingRow !== row) {
       delete backlogPlayingRow.dataset.playing;
       setRowHighlight(backlogPlayingRow, false);
-      const prevIc = backlogPlayingRow.querySelector(".ico img");
-      if (prevIc) prevIc.src = "assets/ui/history/icon_her.png";
+      _setRowIcon(backlogPlayingRow, ICON_HER);
     }
     backlogPlayingRow = row;
     try { stopSpeak(); } catch (e) {}
     row.dataset.playing = "1";
+    /* 播放期间一直显示绿色播放图标（悬停图标同款），播完再恢复「…」 */
+    _setRowIcon(row, ICON_PLAY);
     setRowHighlight(row, true);
     const clean = ja.replace(/<[^>]*>/g, "")
                     .replace(/^[「『]/, "").replace(/[」』]$/, "").trim();
@@ -143,13 +161,17 @@
       if (WA2.perf) WA2.perf.end("REPLAYING");
       delete row.dataset.playing;
       setRowHighlight(row, false);
+      _setRowIcon(row, ICON_HER);        /* 播完恢复白气泡「…」 */
       if (backlogPlayingRow === row) backlogPlayingRow = null;
     };
     const vText = (voiceReq && voiceReq.t) ? String(voiceReq.t) : clean;
-    /* 旧存档里的 emo 是生成时写死的（可能是 calm）；当前确实在成人场面时，
-       带 hscene=1 让后端按 H 念，和实时播放保持一致 */
-    const _hs = (row.dataset.hscene === "1" ||
-                 (document.body && document.body.dataset.hscene === "1")) ? "&hscene=1" : "";
+    /* 这一句**当时**是不是成人场面：只认这一行自己的记录。
+       2026-11-24 修：以前还 || 了「当前场面」（document.body.dataset.hscene），
+       于是回想里点很早的普通台词，只要现在处在 H 场面，后端就被强制用 H 参考念
+       —— 用户报「重放早期语音，情绪跟最后一条一样」。
+       现在**总是明确传 0/1**：后端拿到 hscene 参数就以它为准（见 api_tts）。 */
+    const _hsVal = (row.dataset.hscene === "1") ? "1" : "0";
+    const _hs = "&hscene=" + _hsVal;
     /* 多角色：这一行是谁说的就用谁的音色（id 优先，老存档只有名字） */
     var _sp = (row.dataset.cid || row.dataset.sp || "").trim();
     var _charQ = _sp ? ("&char=" + encodeURIComponent(_sp)) : "";

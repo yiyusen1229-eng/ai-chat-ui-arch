@@ -160,6 +160,18 @@ def main():
     check("没有旧英文枚举", "classroom" not in hint)
     check("长度可控", len(hint) < 1600, "len=%d" % len(hint))
 
+    print("\n[10] 时间词等价（2026-11-23 用户报「房间里睡觉突然切到浴室」）")
+    # 模型写 <scene>自己的公寓（深夜）</scene>，素材里房间变体只标了「晚上」；
+    # 以前精确比较 → 时间对不上被扣分，反而输给没标时间的浴室图。
+    m_n = scene_cg.match("自己的公寓（深夜）", "自己的公寓（深夜）") or {}
+    check("深夜 → 公寓房间（不是浴室）", "房间" in (m_n.get("id") or ""), m_n.get("id"))
+    m_n2 = scene_cg.match("自己的公寓（晚上）", "自己的公寓（深夜）") or {}
+    check("晚上 → 房间", "房间" in (m_n2.get("id") or ""), m_n2.get("id"))
+    m_b = scene_cg.match("自己的公寓（浴室）", "") or {}
+    check("明确说浴室 → 还是浴室", "浴室" in (m_b.get("id") or ""), m_b.get("id"))
+    check("等价判定：深夜≈晚上", scene_cg._time_equiv("深夜", "晚上") is True)
+    check("等价判定：清晨≠黄昏", scene_cg._time_equiv("清晨", "黄昏") is False)
+
     print("\n" + ("全部通过" if not FAILS else "失败 %d 项：%s" % (len(FAILS), "、".join(FAILS))))
     return 0 if not FAILS else 1
 

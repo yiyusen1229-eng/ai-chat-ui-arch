@@ -82,7 +82,7 @@ def main():
         hscene.set_last(False)
     check("差一次时仍在场面里", hscene.last_scene() is True)
     hscene.set_last(False)
-    check("连续五次判否才退出", hscene.last_scene() is False)
+    check("连续 %d 次判否才退出" % hscene.EXIT_STREAK, hscene.last_scene() is False)
 
 
     print("[6] 迟滞：H 场面里的短句不能把语气拽回平静")
@@ -93,7 +93,8 @@ def main():
         check("第 %d 次判定 %s → 生效 %s" % (i, judge, got), got == want, (judge, got, want))
     hscene.reset()
     check("reset 后是 None", hscene.last_scene() is None)
-    check("EXIT_STREAK 是 5", getattr(hscene, "EXIT_STREAK", 0) == 5, getattr(hscene, "EXIT_STREAK", None))
+    check("EXIT_STREAK 是 3（2026-11-24 收紧，误判后更快退出）",
+          getattr(hscene, "EXIT_STREAK", 0) == 3, getattr(hscene, "EXIT_STREAK", None))
 
     print()
     if FAILS:

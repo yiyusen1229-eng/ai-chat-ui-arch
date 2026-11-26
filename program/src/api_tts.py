@@ -56,11 +56,25 @@ class TtsApi:
                 if _hs_on and emotion != "H":
                     applog.log("按请求的场面标记用 H 参考（原标签 %r）" % (emotion,), "TTS")
                     emotion = "H"
+                elif not _hs_on and emotion == "H":
+                    # 2026-11-24：这一行自己的记录是"非 H"，就算标签是 H 也不能用 H 参考
+                    # （模型偶尔把普通台词标成 H；重放老句也会带旧标签）。
+                    applog.log("按请求的场面标记（0）把 H 改成 calm", "TTS")
+                    emotion = "calm"
             elif _hsc is not None:
+                # effective_emotion 已经双向纠偏：
+                #   场面=是 且标签不是 H → H；
+                #   场面≠是 且标签是 H → calm；
+                #   场面=是 且标签=H → 保持 H。
+                # 2026-11-24 修：以前这里多写了一个 `elif emotion == "H": 降 calm`，
+                # 而它在"场面=是、标签=H"时也会命中（此时 _eff == emotion），
+                # 导致实时播放的 H 台词全被降成 calm —— 用户报「该 H 的时候不 H」。
                 _eff = _hsc.effective_emotion(emotion)
                 if _eff != emotion:
-                    applog.log("按当前场面用 H 参考（原标签 %r）" % (emotion,), "TTS")
+                    applog.log("按当前场面纠正情绪：%r → %r" % (emotion, _eff), "TTS")
                     emotion = _eff
+                elif emotion == "H":
+                    applog.log("在行为场面，H 参考保持不变", "TTS")
             speak_ja = qs(q, ("speak_ja", "sp")).strip()
             # 防御：speak_ja 里一个假名都没有，说明调用方把**中文字幕**当成日语原文传了
             # （多角色刚上线时历史里存的就是中文字幕）。当成"没给"，按中文念，

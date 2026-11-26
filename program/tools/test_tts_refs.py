@@ -283,6 +283,21 @@ def main():
             pass
         shutil.rmtree(tmp4, ignore_errors=True)
 
+    # ---- 2026-11-24 用户报「一句词一段词地吐」：模型日语每个词都带「、」，
+    #      GPT-SoVITS 按标点切段后一句话被切成十几段。合成前要去掉词间读点。
+    print("\n[10] 日语去读点（_smooth_ja）")
+    raw = "……これ、で、いいのか。なんか、まだ、落ち着かない。こんな、の、着て、外、歩くの、恥ずかしい、んだけど"
+    sm = T._smooth_ja(raw)
+    check("词间「、」全去掉", "、" not in sm, sm)
+    check("句末「。」保留", "。" in sm, sm)
+    check("「……」保留", "……" in sm, sm)
+    check("长度变短（碎片变少）", len(sm) < len(raw), "%d -> %d" % (len(raw), len(sm)))
+    check("连续感叹号收敛",
+          T._smooth_ja("えっ！！！") == "えっ！", T._smooth_ja("えっ！！！"))
+    check("空格/换行去掉", T._smooth_ja("あの ね\nそう") == "あのねそう",
+          T._smooth_ja("あの ね\nそう"))
+    check("空串安全", T._smooth_ja("") == "" and T._smooth_ja(None) is None)
+
     print()
     if FAILS:
         print("失败 %d 项：%s" % (len(FAILS), " / ".join(FAILS)))

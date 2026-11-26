@@ -205,7 +205,17 @@ def performance_hints(cc, outfit_hint=""):
     s = (scene_cg.prompt_hint() +
          "\n【服装】只有明确换了一套衣服时才输出 <outfit>衣服名</outfit>："
          + (outfit_hint or "（按当前角色立绘）") +
-         "平时绝对不要输出。"
+         "。如果剧情里换了这里没列出的衣服，也可以直接写那个衣服名（程序会按需生成立绘）；"
+         "平时绝对不要输出。")
+    # 【道具/外观】这类扩展标签由本地扩展包提供（没有扩展包就不提示，模型也不会输出）
+    try:
+        import extra_features as _xf
+        _ext = _xf.load("portrait_ext")
+        if _ext is not None and hasattr(_ext, "item_hint"):
+            s += _ext.item_hint()
+    except Exception:
+        pass
+    s = (s +
          "\n【情绪】在回复最前面输出一个情绪标记，格式 <emotion>情绪</emotion>，"
          "只能从这些里选：calm(平静) soft(温柔) 毒舌 撒娇 哭腔 调侃吐槽 问句 沉重 "
          "紧张 激动 委屈巴巴 自怨自艾 故作轻松 气喘吁吁 H。"
@@ -282,6 +292,18 @@ class ChatApi:
         except Exception:
             pass
         msgs = req.get("messages") or []
+        # 历史里可能残留模型自创的标签（如 <KAGURA_HESOYO>）：发给模型前先清掉，
+        # 否则模型会照着模仿，越漏越多。只清白名单外的，正常标签不受影响。
+        try:
+            _clean = []
+            for _m in msgs:
+                if isinstance(_m, dict) and _m.get("content"):
+                    _m = dict(_m)
+                    _m["content"] = _tp.strip_unknown_tags(_m["content"])
+                _clean.append(_m)
+            msgs = _clean
+        except Exception:
+            pass
         raw_msgs = list(msgs)          # 关系阶段要看完整历史，不能用裁剪后的
         # 当前背景图（前端带的）：模型没说时间时，新场景沿用这个时段
         prev_bg = (req.get("bg") or "").strip()
@@ -295,7 +317,7 @@ class ChatApi:
         # 当前衣服 / 手动时期：决定这一轮用哪套人设和世界书
         outfit_now = (req.get("outfit") or "").strip()
         period_req = (req.get("period") or "").strip().lower()
-        period = period_req if period_req in ("ic", "cc", "coda") else persona_ctx.period_of(outfit_now)
+        period = period_req if period_req in ("ic", "cc", "coda") else persona_ctx.period_of((outfit_now or "").split("+")[0])
         log("时期: %s (outfit=%s, 手动=%s)" % (persona_ctx.PERIOD_LABELS.get(period, period),
                                               outfit_now[:20], period_req or "auto"))
 
@@ -399,7 +421,17 @@ class ChatApi:
 
         try:
             _sp = characters.sprite_index(os.path.join(ASSETS_DIR, "sprites"))
-            _outfit_names = list((_sp.get("outfits") or {}).keys())
+            # 扩展包专用的套装（私密立绘）不提示给模型，避免它平时也输出这些名字
+            _hidden = ()
+            try:
+                import extra_features as _xf
+                _ext = _xf.load("portrait_ext")
+                if _ext is not None:
+                    _hidden = tuple(getattr(_ext, "HIDDEN_OUTFITS", ()) or ())
+            except Exception:
+                _hidden = ()
+            _outfit_names = [n for n in (_sp.get("outfits") or {}).keys()
+                             if not (_hidden and n.startswith(_hidden))]
             outfit_hint = "、".join(_outfit_names) if _outfit_names else "（按当前角色立绘）"
         except Exception:
             outfit_hint = "（按当前角色立绘）"
@@ -507,6 +539,12 @@ class ChatApi:
                     _fb = None
             _res = llm.generate(payload, _cfg, timeout=CHAT_TIMEOUT_S, fallback_cfg=_fb)
             raw = (_res.text or "").strip()
+            # 模型偶尔自创标签（2026-11-23 实测 <KAGURA_HESOYO>包旁白）：只认白名单，
+            # 认不出的标签必须清掉，否则原样显示进字幕/语音。正文保留。
+            try:
+                raw = _tp.strip_unknown_tags(raw)
+            except Exception:
+                pass
             # 「标签为什么不出现」这类问题看代码猜不出来：WA2_DUMP_RAW=1 时把模型原样输出
             # 落到 work_scratch/last_raw.txt（和 WA2_DUMP_PROMPT 配套用）
             if os.environ.get("WA2_DUMP_RAW"):
@@ -544,10 +582,21 @@ class ChatApi:
             # 于是整个自动续说都变成平静语气。这里直接沿用当前场面。
             _h = None
             if _auto_continue:
-                try:
-                    _h = bool(hscene.last_scene())
-                except Exception:
-                    _h = False
+                _h_req = req.get("hscene")
+                if _h_req is not None:
+                    # 前端带着「当前场面」：续说轮直接以它为准并播种后端状态
+                    # （后端重启后 last_scene() 是空的；只看空状态会把正在进行的 H 判成否，
+                    #  H 语音就被降成 calm —— 2026-11-25 用户报「H 语音又出问题」）。
+                    try:
+                        _h = bool(int(_h_req or 0))
+                        hscene.set_last(_h)
+                    except Exception:
+                        _h = None
+                if _h is None:
+                    try:
+                        _h = bool(hscene.last_scene())
+                    except Exception:
+                        _h = False
                 _h_src = "续说沿用"
                 log("成人场面：续说轮沿用当前场面=%s" % ("是" if _h else "否"))
             _m = _re_hscene.search(raw or "")
@@ -564,8 +613,8 @@ class ChatApi:
                     _h = hscene.is_intimate(raw_msgs[-2:])
                 except Exception:
                     _h = False
-                _h_src = "关键词兜底"
-                log("成人场面：模型没给 <hscene>，关键词判定=%s" % ("是" if _h else "否"))
+                _h_src = "行为兜底"
+                log("成人场面：模型没给 <hscene>，行为判定=%s（只认性行为本体）" % ("是" if _h else "否"))
             _intimate = bool(_h)
             # 逐句兜底：**这一句本身**带明确的露骨词时立刻算 H 场面。
             # 只看"最近两条"的话，H 场景的第一句永远是平常语气（分数还没凑够），
@@ -607,6 +656,16 @@ class ChatApi:
                     pass
             if _intimate != bool(_h):
                 log("成人场面：本轮判定=否，但仍在 H 场面里（迟滞保护）")
+            # 2026-11-24：模型自己也可能把普通台词标成 <emotion>H</emotion>（从 H 历史里带出的习惯）。
+            # 场面判定=否时 H 参考一律不能用 —— 那是"没有发生行为却发 H 音"。
+            # 只影响选参考音频，不改台词。
+            if not _intimate and (emo or "").strip().upper() == "H":
+                try:
+                    _infer = _tp.infer_emotion(raw or "")
+                except Exception:
+                    _infer = ""
+                log("情绪纠正：不在行为场面却标了 H → 改成 %r" % (_infer or "calm"))
+                emo = _infer or "calm"
             # 续说轮模型常常不写 <emotion>，会被推断成 calm（语气全变平静）。
             # 这时候沿用历史里上一条的情绪标签。
             if _auto_continue and _src != "tag":
@@ -640,6 +699,36 @@ class ChatApi:
             except Exception as e:
                 log("情绪迟滞失败 %s" % e)
             raw, scene_now, outfit_now = split_scene(raw)
+            # ---- 立绘：换装 / 图层 / 装备 ----
+            # 这套逻辑属于本地扩展包：公开仓库里不含生图 / 图层合成的代码，
+            # 本机有扩展包（可用 WA2_EXTRA_DIR 指定）时由它接管；
+            # 没有扩展包就退化成「只按模型 <outfit> 标签换装」，聊天和其余功能完全正常。
+            _outfit_new = False
+            _item_applied = ""
+            _equip = []
+            _collar = False
+            try:
+                import extra_features as _xf
+                _ext = _xf.load("portrait_ext")
+                if _ext is not None:
+                    _r = _ext.apply_portrait({
+                        "req": req, "raw": raw, "raw_msgs": raw_msgs,
+                        "outfit_now": outfit_now, "auto_continue": bool(_auto_continue),
+                        "intimate": bool(_intimate), "char_dir": characters.active_dir() or "",
+                        "log": log,
+                    }) or {}
+                    outfit_now = _r.get("outfit") or outfit_now
+                    _equip = list(_r.get("items") or [])
+                    _collar = bool(_r.get("collar"))
+                    _item_applied = _r.get("item") or ""
+                    _outfit_new = bool(_r.get("outfit_new"))
+                    if _r.get("intimate"):
+                        _intimate = True
+                    raw = _r.get("raw") or raw
+                else:
+                    outfit_now = (outfit_now or "").strip()
+            except Exception as e:
+                log("换装/叠物件跳过: %s" % e)
             acts, raw = split_action(raw)
             # 模型自己给的双语：<ja>日语</ja><zh>中文</zh>（比事后再翻译准，还省一次往返）
             raw, _ja, _zh_model = split_bilingual(raw)
@@ -828,6 +917,10 @@ class ChatApi:
             self._json({"reply": reply, "reply_zh": reply_zh, "line_type": _line_type, "thinking": think,
                         "action": action, "action_zh": action_zh,
                         "emotion": emo, "hscene": bool(_intimate),
+                        "outfit_new": bool(_outfit_new),
+                        "item": _item_applied,
+                        "items": _equip,
+                        "collar": bool(_collar),
                         "scene": scene_now, "outfit": outfit_now,
                         "bg": bg_hit.get("id", ""),
                         "period": period,

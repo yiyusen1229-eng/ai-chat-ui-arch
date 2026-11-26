@@ -50,6 +50,9 @@ LEVELS = {
     "characters.py": ("二级 · 角色", "角色文件夹/切换/立绘索引"),
     "char_res.py": ("二级 · 角色", "角色资源定位与状态"),
     "char_pack.py": ("二级 · 角色", "角色包导出/导入（zip）"),
+    # 注：portrait_ai.py / portrait_equip.py / sprite_layers.py（剧情立绘 / 生图 / 图层合成）
+    # 属于本地私密扩展包（项目外 WA2-H-私密/src），公开仓库里没有，别在这里登记。
+    "extra_features.py": ("一级 · 入口", "可选本地扩展包加载器（没有扩展时相关功能自动降级）"),
     "special_files.py": ("二级 · 角色", "特别模式导入/打开/立绘落盘"),
     "special_cfg.py": ("二级 · 角色", "角色名读写"),
     "tts_client.py": ("二级 · 角色", "语音合成与参考音频"),

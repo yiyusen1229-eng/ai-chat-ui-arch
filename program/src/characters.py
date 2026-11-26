@@ -574,6 +574,14 @@ def sprite_index(assets_sprites, cid=None):
     if not outfits:
         # 没有任何索引：照目录扫（不写文件，加了图下次自动生效）
         outfits = _scan_portrait_outfits()
+    # 衣服层（portrait/_clothes/base/<衣服名>.png）：有层的套装改成「底图 + 衣服层」渲染，
+    # 前端看到 layerMode 就走 render 接口（合成器在本地扩展包里）
+    if _sd:
+        for k, o in outfits.items():
+            if not isinstance(o, dict):
+                continue
+            if os.path.isfile(os.path.join(_sd, "_clothes", "base", str(k) + ".png")):
+                o["layerMode"] = True
     out = dict(base)
     out["outfits"] = outfits
     return out

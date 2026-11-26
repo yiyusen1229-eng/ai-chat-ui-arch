@@ -98,6 +98,16 @@ def main():
           of3["自定义"].get("emotions"))
     check("合并后 code 还是 027", of3["自定义"].get("code") == "027")
 
+    print("[4] 衣服层：有 portrait/_clothes/base/<衣服名>.png 的套装标 layerMode")
+    touch(os.path.join(char, "portrait", "_clothes", "base", "自定义.png"))
+    idx4 = characters.sprite_index(os.path.join(assets, "sprites"))
+    of4 = idx4.get("outfits") or {}
+    check("有衣服层的套装 layerMode=True", (of4.get("自定义") or {}).get("layerMode") is True,
+          (of4.get("自定义") or {}).get("layerMode"))
+    check("没衣服层的套装不标", "layerMode" not in (of4.get("自带专用") or {}),
+          (of4.get("自带专用") or {}).get("layerMode"))
+    check("_clothes 目录本身不算一套衣服", "_clothes" not in of4, sorted(of4))
+
     print()
     if FAILS:
         print("失败 %d 项：%s" % (len(FAILS), "、".join(FAILS)))

@@ -133,6 +133,19 @@ def main():
     check("纯中文不算日语", T.ja_ok("你好啊") is False)
     check("一个假名不算", T.ja_ok("あ") is False)
 
+    # 7) 自创标签清理（2026-11-23 用户实测 <KAGURA_HESOYO> 原样显示进字幕）
+    leaked = "<KAGURA_HESOYO>夜明け前の部屋は息が白くなるほど冷えていて、腕の中の温もりだけが頼りだった。</KAGURA_HESOYO>"
+    cleaned = T.strip_unknown_tags(leaked)
+    check("自创标签被清掉", "KAGURA" not in cleaned and "HESOYO" not in cleaned, cleaned[:60])
+    check("正文保留", "夜明け前の部屋" in cleaned, cleaned[:60])
+    keep = "<emotion>毒舌</emotion><ja>「ばか」</ja><zh>笨蛋</zh>"
+    check("已知标签不动", T.strip_unknown_tags(keep) == keep, T.strip_unknown_tags(keep))
+    check("普通尖括号文本不动", T.strip_unknown_tags("a<b 和 1>0") == "a<b 和 1>0")
+    check("空输入安全", T.strip_unknown_tags("") == "" and T.strip_unknown_tags(None) is None)
+    check("自动续写的 say/you 保留",
+          T.strip_unknown_tags("<say>「…」</say>") == "<say>「…」</say>",
+          T.strip_unknown_tags("<say>「…」</say>"))
+
     print()
     if FAILS:
         print("失败 %d 项：%s" % (len(FAILS), " / ".join(FAILS)))

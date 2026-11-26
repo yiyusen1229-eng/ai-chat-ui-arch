@@ -116,20 +116,9 @@ def _copy_into(src, name):
 for f in ("fewshot.json", "prefs.json", "memory.json"):
     _copy_into(os.path.join(APP, f), f)
 def _copy_characters(src, dst):
-    """角色文件夹要带上，但**不能带存档 / 缓存**（用户的聊天记录不该进安装包）"""
-    skip_dirs = {"sessions", "cache", "logs", "text_cache", "__pycache__"}
-    skip_chars = {"新角色"}          # 测试时新建的占位角色，不进包
-    for dp, dns, fns in os.walk(src):
-        dns[:] = [d for d in dns if d not in skip_dirs]
-        if os.path.normpath(dp) == os.path.normpath(src):
-            dns[:] = [d for d in dns if d not in skip_chars]
-        rel = os.path.relpath(dp, src)
-        target = dst if rel == "." else os.path.join(dst, rel)
-        os.makedirs(target, exist_ok=True)
-        for f in fns:
-            if f.endswith((".log", ".tmp")):
-                continue
-            shutil.copy2(os.path.join(dp, f), os.path.join(target, f))
+    """角色文件夹要带上，但**不能带存档 / 缓存 / 本地私有素材**（见 pack_assets）。"""
+    from pack_assets import copy_characters, load_skip
+    copy_characters(src, dst, load_skip(APP))
 
 
 if os.path.isdir(os.path.join(APP, "characters")):

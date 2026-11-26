@@ -54,8 +54,8 @@ def enabled():
     return bool(_CFG["enabled"]) and _env_on()
 
 
-def _key(ja, emo, cid):
-    return ((ja or "").strip(), (emo or "").strip(), (cid or "").strip())
+def _key(ja, emo, cid, hs=False):
+    return ((ja or "").strip(), (emo or "").strip(), (cid or "").strip(), bool(hs))
 
 
 def kick(lines, n=DEFAULT_N):
@@ -82,7 +82,7 @@ def kick(lines, n=DEFAULT_N):
                 continue
             if (ln.get("type") or "say") != "say":
                 continue
-            k = _key(ja, ln.get("emotion"), ln.get("cid"))
+            k = _key(ja, ln.get("emotion"), ln.get("cid"), ln.get("hscene"))
             if k in _SEEN:
                 continue
             if len(_JOBS) >= QUEUE_MAX:
@@ -111,18 +111,19 @@ def _loop():
             if not _JOBS:
                 _WORKER = None
                 return
-            text, emo, cid = _JOBS.pop(0)
+            text, emo, cid, hs = _JOBS.pop(0)
         t0 = time.time()
         ok, err = False, ""
         try:
-            # 成人场面里情绪一律按 H 念：预合成要是按 calm 合成，实时播放就会命中
-            # 这段"平常语气"的缓存 —— 用户看到的就是"第一次平常、回想才是 H"
+            # 2026-11-24：按**这一行自己的 hscene**决定要不要 H 参考。
+            # 以前这里用 effective_emotion()（当前场面）——在 H 场面里预合成，
+            # 会把后面普通台词也按 H 合成；反过来从存档恢复的普通行带着旧 H 标签时，
+            # 又会被当前场面再"确认"一次。现在只认排队时带下来的标记。
             _emo = emo or "neutral"
-            try:
-                import hscene
-                _emo = hscene.effective_emotion(_emo)
-            except Exception:
-                pass
+            if hs:
+                _emo = "H"
+            elif str(_emo).strip().upper() == "H":
+                _emo = "calm"
             data = _CFG["synth"](text, "ja", emo=_emo, char=cid or "")
             ok = bool(data)
             if not ok:

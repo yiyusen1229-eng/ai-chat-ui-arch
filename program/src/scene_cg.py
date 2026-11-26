@@ -347,15 +347,38 @@ def _place_variants(q):
     return out
 
 
+# 时间词等价组（素材里每张图的 time 是各图自己标的，同一个意思有多种写法）
+# 2026-11-23 用户报「房间里睡觉突然切到浴室」：模型写 <scene>自己的公寓（深夜）</scene>，
+# 但素材里房间变体只标了「晚上」→ 时间对不上被扣 0.55，反而赢过没标时间的浴室图。
+# 加等价组后「深夜≈晚上≈黑夜」能命中房间变体。
+_TIME_GROUPS = (
+    ("深夜", "晚上", "黑夜", "凌晨", "半夜", "夜晚", "夜里"),
+    ("清晨", "早上", "早晨", "黎明"),
+    ("黄昏", "傍晚", "日落", "薄暮"),
+)
+
+
+def _time_equiv(a, b):
+    """两个时间词是不是同一个意思（精确相等或同组）"""
+    a = (a or "").strip()
+    b = (b or "").strip()
+    if not a or not b:
+        return False
+    if a == b:
+        return True
+    return any(a in g and b in g for g in _TIME_GROUPS)
+
+
+
 def _variant_score(it, q, prev_time):
     """同一地点下，按时间/天气/细节给变体打分（0 附近，越高越贴）"""
     s = 0.0
     why = []
 
     if q["time"]:
-        if it.get("time") == q["time"]:
+        if _time_equiv(q["time"], it.get("time")):
             s += 0.45
-            why.append("time=%s" % q["time"])
+            why.append("time=%s" % it.get("time"))
         elif it.get("time"):
             s -= 0.55
             why.append("time≠%s" % q["time"])
@@ -440,6 +463,17 @@ def match(scene, prev="", time_hint="", weather_hint="", detail_hints=None):
         alias = PLACE_ALIAS.get(name) or PLACE_ALIAS.get(name.lower())
         if alias and alias not in aliases:
             aliases.append(alias)
+
+    # 没说房间细节时，默认按「房间」理解：公寓/家里这类地点有房间、阳台、浴室、玄关等变体，
+    # 不这么设的话「自己的公寓（深夜）」会输给没标时间的「浴室」（2026-11-23 用户报
+    # 「房间里睡觉突然切到浴室」）。明确说了浴室/阳台时 state 非空，不会走到这里。
+    if not q["state"]:
+        try:
+            if any("房间" in (it.get("state") or [])
+                   for it in cat["items"] if it.get("place") == q["place"]):
+                q["state"].append("房间")
+        except Exception:
+            pass
 
     best_place, best_place_score = "", 0.0
     # 素材里**本来就有**这个地点时直接用，别让别名抢走：

@@ -10,6 +10,38 @@ import re
 # <action>…</action>
 ACTION_RE = re.compile(r"<action>\s*(.*?)\s*</action>", re.S)
 
+# ------------------------------------------------------------------ 自创标签清理
+# 2026-11-23 用户实测：模型把一句日文旁白包进了
+# <KAGURA_HESOYO>…</KAGURA_HESOYO>（它自己编的标签），解析器只认白名单，
+# 于是整段标签原样显示进字幕和语音里。这里统一把**认不出的** XML 风格标签清掉，
+# 里面的正文保留（当旁白处理），已知标签原样留给各自的解析函数。
+_KNOWN_TAGS = {
+    "action", "scene", "emotion", "outfit", "hscene",
+    "ja", "jp", "zh", "中文", "thinking",
+    "say", "you",                       # 自动续写用
+    "br", "b", "i", "em", "strong", "p", "span", "sup", "sub",  # 排版类，清掉也无害
+}
+_TAG_RE = re.compile(r"</?\s*([A-Za-z_\u4e00-\u9fff][\w\u4e00-\u9fff-]{0,20})"
+                     r"\s*[^<>]{0,80}?>", re.S)
+
+
+def strip_unknown_tags(text):
+    """清掉模型自创的标签（保留已知标签和正文）。
+
+    例子：
+        "<KAGURA_HESOYO>夜明け前の部屋は…</KAGURA_HESOYO>" → "夜明け前の部屋は…"
+        "<emotion>毒舌</emotion><ja>…</ja>" → 原样（交给 split_emotion/split_bilingual）
+    """
+    if not text:
+        return text
+
+    def _repl(m):
+        name = (m.group(1) or "").lower()
+        return m.group(0) if name in _KNOWN_TAGS else ""
+
+    return _TAG_RE.sub(_repl, str(text))
+
+
 # 没标签时的兜底情绪（也是“什么线索都没有”时的结果）
 EMO_DEFAULT = "calm"
 

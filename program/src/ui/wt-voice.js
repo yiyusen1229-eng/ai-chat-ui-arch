@@ -66,18 +66,12 @@
   }
 
   /** 合成语音并返回 Audio（失败或超时返回 null） */
-  /* 这次合成该用哪个情绪参考：
-     模型标签优先，但当前场面是特殊场面时，平静/温柔/空 一律按特殊参考走
-     （后端只会纠正很短的纯拟声句，稍长的台词会漏过去，听起来就变平静）。 */
+  /* 这次合成该用哪个情绪参考：用**这一行自己的**情绪标签，
+     不再拿"当前场面"去把 calm 强行改成 H（2026-11-24 用户报"不该 H 的时候变 H"：
+     body.dataset.hscene 是前端按连续判定推的，最多会滞后两三句；
+     H 参考现在只由后端按"性行为本体"判定，前端不再自己升级情绪）。 */
   function emoFor(text) {
     var e = (window.__lastEmo || (window.emoOf ? window.emoOf(text) : "") || "").trim();
-    var low = e.toLowerCase();
-    try {
-      if (document.body.dataset.hscene === "1" &&
-          (!e || low === "calm" || low === "soft" || low === "neutral" || low === "calm(平静)")) {
-        e = "H";
-      }
-    } catch (err) {}
     return e;
   }
 
@@ -131,6 +125,9 @@
           done = true;
           fetch("/api/tts?text=" + encodeURIComponent(text) + "&lang=" + voiceLangFor(text, speaker) +
                 "&emotion=" + encodeURIComponent(emoFor(text)) + charQ(speaker) +
+                /* 实时播放也要明确带场面：后端重启后 hscene 状态是空的，
+                   不带的话 H 台词会被当成普通场面降成 calm 合成（2026-11-25 用户报） */
+                "&hscene=" + ((document.body.dataset.hscene === "1") ? "1" : "0") +
                 (window.__speakJa ? "&speak_ja=" + encodeURIComponent(window.__speakJa) : ""))
             .then(function (r) { if (!r.ok) throw new Error("tts " + r.status); return r.blob(); })
             .then(function (blob) {
@@ -143,7 +140,7 @@
         }, 1500);
         return;
       }, _budget);
-      fetch("/api/tts?text=" + encodeURIComponent(text) + "&lang=" + voiceLangFor(text, speaker) + "&emotion=" + encodeURIComponent(emoFor(text)) + charQ(speaker) + (window.__speakJa ? "&speak_ja=" + encodeURIComponent(window.__speakJa) : ""), ctrl ? { signal: ctrl.signal } : {})
+      fetch("/api/tts?text=" + encodeURIComponent(text) + "&lang=" + voiceLangFor(text, speaker) + "&emotion=" + encodeURIComponent(emoFor(text)) + charQ(speaker) + "&hscene=" + ((document.body.dataset.hscene === "1") ? "1" : "0") + (window.__speakJa ? "&speak_ja=" + encodeURIComponent(window.__speakJa) : ""), ctrl ? { signal: ctrl.signal } : {})
         .then((r) => {
           if (!r.ok) throw new Error("tts " + r.status);
           return r.blob();

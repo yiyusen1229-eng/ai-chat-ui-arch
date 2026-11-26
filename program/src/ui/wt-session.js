@@ -16,7 +16,9 @@
           slot: "auto",
           messages: (window.__history || history || []),
           meta: (window.__saveMeta && window.__saveMeta()) ||
-                { bg: (document.body.dataset.bg || ""), outfit: (WA2.state.outfit || ""), at: Date.now() }
+                { bg: (document.body.dataset.bg || ""), outfit: (WA2.state.outfit || ""),
+                  items: (WA2.state.items || []).slice(),
+                  collar: WA2.state.collar ? 1 : 0, at: Date.now() }
         })
       }).catch(function () {});
     } catch (e) { return null; }
@@ -158,9 +160,15 @@
         if (meta.bg) { setBg(meta.bg); }
         else if (!currentBgName()) { setBg("classroom"); }   /* 旧档没存背景：别让它是空的，否则之后存的档也空 */
         if (meta.outfit) { WA2.state.outfit = meta.outfit; }
+        /* 已装备小物件（老存档没有这一项 → 清空，别把上一次会话的装备带进来） */
+        WA2.state.items = Array.isArray(meta.items) ? meta.items.slice() : [];
+        WA2.state.collar = !!(meta.collar === 1 || meta.collar === "1" || meta.collar === true);
         /* 立绘表情 / BGM 按存档还原（以前这里只还原背景，表情停在默认） */
         try {
           var _hsNow = (meta.hscene === 1 || meta.hscene === "1");
+          /* 老存档 hscene 可能被写成 0，但最后一句情绪是 H（当时后端 H 状态丢了）：
+             这种情况按 H 场面还原，否则读档第一段语音就变平静（2026-11-25 用户报） */
+          if (!_hsNow && String(meta.emo || "").toUpperCase() === "H") _hsNow = true;
           setSceneFlag(_hsNow);
           try { WA2.voice.setEmotion(meta.emo || (_hsNow ? "H" : "calm")); } catch (e) {}
           var _spriteEmo = _hsNow ? "H" : (meta.emo || "calm");
@@ -265,7 +273,10 @@
       if (meta.bg) { setBg(meta.bg); }
       else if (!currentBgName()) { setBg("classroom"); }
       if (meta.outfit) { WA2.state.outfit = meta.outfit; }
+      WA2.state.items = Array.isArray(meta.items) ? meta.items.slice() : [];
+      WA2.state.collar = !!(meta.collar === 1 || meta.collar === "1" || meta.collar === true);
       var _hsNow2 = (meta.hscene === 1 || meta.hscene === "1");
+      if (!_hsNow2 && String(meta.emo || "").toUpperCase() === "H") _hsNow2 = true;
       setSceneFlag(_hsNow2);
       try { WA2.voice.setEmotion(meta.emo || (_hsNow2 ? "H" : "calm")); } catch (e) {}
       var _spriteEmo = _hsNow2 ? "H" : (meta.emo || "calm");
@@ -287,6 +298,10 @@
       /* 背景名以 setBg 写进 body.dataset 的为准 */
       bg: (document.body.dataset.bg || ""),
       outfit: (WA2.state.outfit || ""),
+      /* 已装备小物件：换套衣服时后端要把它们一起喂给生图模型，别丢 */
+      items: (WA2.state.items || []).slice(),
+      /* 装备标记：持久状态，读档后还要保持 */
+      collar: WA2.state.collar ? 1 : 0,
       /* 立绘表情和 BGM 也要存：以前读档写死 calm，导致「回到默认立绘和场景」 */
       emo: (window.__lastEmo || ""),
       /* 当时是不是成人场面：表情标签可能被写成 calm，光靠 emo 会还原成平静脸 */

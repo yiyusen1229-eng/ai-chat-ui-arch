@@ -162,6 +162,15 @@
     return "";
   }
 
+  /* 当前装备快照：不再整张重画成「衣服+物品」目录，
+     而是靠后端把「底图 + 透明图层」合成一张回来。这里只负责把清单读出来。 */
+  function equipSnapshot() {
+    var st = (WA2 && WA2.state) || {};
+    var items = [];
+    try { if (Array.isArray(st.items)) items = st.items.slice(); } catch (e) { items = []; }
+    return { items: items, collar: !!st.collar };
+  }
+
   function spritePath(outfit, emotion) {
     var o = SPRITE_INDEX[outfit];
     if (!o) {
@@ -177,12 +186,25 @@
       if (!o && keys.length) { outfit = keys[0]; o = SPRITE_INDEX[outfit]; }
     }
     if (!o) return "assets/kaz_cold.png";
+    /* 有装备就走合成接口（后端没有图层时直接回底图，和旧静态图一致）；
+       衣服层（index 里 layerMode=true）也算：那时后端用「底图 + 衣服层」渲染，
+       所以同一姿态下衣服能换，脸和头发始终是底图那一张。 */
+    var eq = equipSnapshot();
+    var layerMode = !!o.layerMode;
+    var useRender = !!(eq.items.length || eq.collar || layerMode);
     var u = function (name) {
-      var url = "/api/character/sprite/" + encodeURIComponent(outfit) + "/" + encodeURIComponent(name);
+      /* 契约：/api/character/render/<套装>/<底图>?items=a,b&collar=1&clothes=1&char=..&v=.. */
       var q = [];
+      if (useRender) {
+        if (eq.items.length) q.push("items=" + encodeURIComponent(eq.items.join(",")));
+        if (eq.collar) q.push("collar=1");
+        if (layerMode) q.push("clothes=1");
+      }
       if (SPRITE_CHAR) q.push("char=" + encodeURIComponent(SPRITE_CHAR));
       /* #20 热重载：换了图之后靠 ?v= 让 WebView2 重新取，不然还吃旧缓存 */
       if (WA2.assetsVer) q.push("v=" + WA2.assetsVer);
+      var url = (useRender ? "/api/character/render/" : "/api/character/sprite/")
+        + encodeURIComponent(outfit) + "/" + encodeURIComponent(name);
       if (q.length) url += "?" + q.join("&");
       return url;
     };
@@ -201,7 +223,9 @@
        结果换场景时立绘永远穿着同一套（看着就是“立绘不切换”）。
        现在：模型明确换衣服 > 场景表 > 上次的衣服 > 场景兜底。 */
     var outfit = resolveOutfit(wantOutfit) || outfitOf(scene) || resolveOutfit(cur) || "";
-    var key = outfit + "|" + (mood || "");
+    /* 去重 key 里带上装备快照：同一套衣服、同一情绪，装备变了也要重画 */
+    var eq = equipSnapshot();
+    var key = outfit + "|" + (mood || "") + "|" + eq.items.join(",") + "|" + (eq.collar ? "1" : "0");
     if (currentSprite === key && !force) return;
     if (WA2.state) WA2.state.outfit = outfit;
     var sp = $("sprite");
@@ -241,6 +265,14 @@
     });
   }
 
+  /* 剧情里换了「本地 AI 刚生成」的新衣服：索引里还没有，先重拉再按新衣服画 */
+  function reloadWithOutfit(scene, emo, outfit) {
+    loadIndex(function () {
+      currentSprite = "";
+      try { setSpriteByScene(scene || "classroom", emo || "", true, outfit || ""); } catch (e) {}
+    });
+  }
+
   function summary() {
   var outfits = 0, files = 0;
     for (var k in SPRITE_INDEX) {
@@ -270,6 +302,7 @@
     spritePath: spritePath,
     setSpriteByScene: setSpriteByScene,
     reload: reload,
+    reloadWithOutfit: reloadWithOutfit,
     refreshCurrent: refreshCurrent,
     summary: summary,
     index: SPRITE_INDEX
@@ -278,14 +311,14 @@
   // 兼容老调用点（game.js / menubar.js 直接用了这些全局名）
   window.__reloadSprites = function () { reload(window.__curBg || "classroom", window.__lastEmo || ""); };
   var _exp = {};
-  var _names = ["useCharacter", "loadIndex", "outfitOf", "reload", "refreshCurrent", "resolveOutfit", "setSpriteByScene", "spritePath", "summary"];
+  var _names = ["useCharacter", "loadIndex", "outfitOf", "reload", "reloadWithOutfit", "refreshCurrent", "resolveOutfit", "setSpriteByScene", "spritePath", "summary"];
   for (var _i = 0; _i < _names.length; _i++) {
     try { var _f = eval(_names[_i]); if (typeof _f === "function") { _exp[_names[_i]] = _f; window[_names[_i]] = _f; } } catch (e) {}
   }
   WA2.sprite = _exp;
   WA2.register("sprite", _exp);
   /* __export_all__ */
-  ["loadIndex", "outfitOf", "reload", "resolveOutfit", "setSpriteByScene", "spritePath", "summary", "MOOD_TO_EMO", "OUTFIT_BY_SCENE", "SPRITE_INDEX", "WA2", "_exp", "_names", "cur", "currentSprite", "emo", "key", "keys", "name", "o", "outfit", "outfits", "sp", "u", "vs"].forEach(function (n) {
+  ["loadIndex", "outfitOf", "reload", "reloadWithOutfit", "resolveOutfit", "setSpriteByScene", "spritePath", "summary", "MOOD_TO_EMO", "OUTFIT_BY_SCENE", "SPRITE_INDEX", "WA2", "_exp", "_names", "cur", "currentSprite", "emo", "key", "keys", "name", "o", "outfit", "outfits", "sp", "u", "vs"].forEach(function (n) {
     try { var v = eval(n); if (v !== undefined) { window[n] = v; } } catch (e) {}
   });
 })();

@@ -47,7 +47,9 @@
   /* 跨文件共享状态：只放“多个文件都要读”的东西 */
   WA2.state = WA2.state || {
     character: null,     // 当前角色 id（切换后由 special.js 更新）
-    outfit: "",          // 当前衣服名
+    outfit: "",          // 当前衣服名（旧存档里可能带 "+物品" 后缀）
+    items: [],           // 已装备物件（后端每轮带回来）
+    collar: false,       // 装备标记状态（持久：剧情戴上后一直带着）
     emotion: "calm",     // 当前表情
     scene: "",           // 当前场景
     volume: { bgm: 100, voice: 100, se: 100 }

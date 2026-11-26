@@ -49,13 +49,24 @@ def main():
     check("短句用 cut0", (q.get("text_split_method") or [""])[0] == "cut0", q.get("text_split_method"))
     check("短句确实发了请求", bool(q))
 
-    print("[2] 长句才切分")
+    print("[2] 切分：有句末标点才按句切（2026-11-24 去读点后改的规则）")
     long_text = "まって、まだ、はなす、の、いや…っ、" * 3
     CAPTURED.clear()
     TC.synthesize(long_text, "ja", emo="H")
     q = CAPTURED.get("q") or {}
-    check("长句用 cut5", (q.get("text_split_method") or [""])[0] == "cut5",
+    check("没有句末标点的长句也整句合成（读点已被清掉 → cut0）",
+          (q.get("text_split_method") or [""])[0] == "cut0",
           (len(long_text), q.get("text_split_method")))
+    CAPTURED.clear()
+    TC.synthesize("これは、テスト。もう、いいのか。", "ja", emo="calm")
+    q = CAPTURED.get("q") or {}
+    check("有「。」的句子用 cut5（按句切）",
+          (q.get("text_split_method") or [""])[0] == "cut5",
+          (q.get("text_split_method"), q.get("text")))
+    check("句间停顿收紧到 0.15s", (q.get("fragment_interval") or [""])[0] == "0.15",
+          q.get("fragment_interval"))
+    check("发出去的文本已去掉词间读点",
+          "、" not in (q.get("text") or [""])[0], (q.get("text") or [""])[0])
 
     print("[3] H 的采样参数收紧（减少吞字）")
     prm = TC.EMOTION_PARAMS["H"]

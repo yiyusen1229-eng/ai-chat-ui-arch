@@ -1566,6 +1566,9 @@ class Handler(UpdateApi, ChatApi, WindowApi, CharApi, CharPackApi, MemoryApi,
             return
         if self.path.startswith("/api/text"):
             return self._text_img()
+        if self.path.startswith("/api/character/render/"):
+            # 立绘图层合成（底图 + 透明层 → 一张 PNG），合成器在本地扩展包里
+            return self._sprite_render()
         return super().do_GET()
 
     def do_POST(self):
