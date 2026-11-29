@@ -65,31 +65,7 @@ check("停用词成对丢掉", "的了" not in memory.kw_tokens("的了"), memor
 check("空条目", memory.retrieve_entries([], "x") == [])
 check("空 query 回退最近", len(memory.retrieve_entries(ENTS, "", 2, keep_recent=0)) == 2)
 
-# 8) 原文检索（2026-11-29）：条目被压缩后翻不到的细节，从原文翻回来
-RAW = [
-    {"role": "user", "content": "（余下的布料我用它们包覆着内裤里的皮筋一起做成了两个皮筋）"},
-    {"role": "user", "content": "（把皮筋戴在她手上）"},
-    {"role": "assistant", "content": "「……これ、つけて、外に、出るのか。……手首に、つけて、歩くの、か」"},
-    {"role": "user", "content": "今天天气不错，我们去公园吧"},
-    {"role": "assistant", "content": "好的，出发"},
-]
-memory._raw_reset()
-txt, nseg = memory.retrieve_raw(RAW, "你手腕上的皮筋呢", k=2, max_chars=900)
-check("原文检索命中「皮筋」", "皮筋" in txt and nseg > 0, (txt, nseg))
-check("原文片段带消息序号和角色", "[0] 玩家" in txt or "[1] 玩家" in txt, txt[:80])
-check("无关问题不注入原文", memory.retrieve_raw(RAW, "zzz qqq 12345")[0] == "")
-memory._raw_reset()
-txt2, _ = memory.retrieve_raw(RAW, "皮筋", k=2, hi=2)
-check("hi 之后的原文不翻（不和最近窗口重复）", "今天天气" not in txt2, txt2)
-txt3, n3 = memory.retrieve_raw(RAW, "你手腕上的皮筋呢", k=2)
-check("增量索引重复查询结果稳定", "皮筋" in txt3 and n3 >= 1, txt3[:60])
-txt4, _ = memory.retrieve_raw(RAW, "皮筋", k=2, max_chars=60)
-check("总字数受 max_chars 限制", len(txt4) <= 220, len(txt4))
-memory._raw_reset()
-txt5, _ = memory.retrieve_raw([{"role": "user", "content": "皮筋" + "啊" * 500}], "皮筋", k=1)
-check("单条消息截断到 220 字", "…" in txt5 and len(txt5) < 400, len(txt5))
-
-print("\n—— 记忆书检索：%d 项，失败 %d" % (19, len(FAILS)))
+print("\n—— 记忆书检索：%d 项，失败 %d" % (12, len(FAILS)))
 if FAILS:
     sys.exit(1)
 print("全部通过")

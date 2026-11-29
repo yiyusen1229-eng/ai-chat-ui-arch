@@ -477,6 +477,7 @@ from sessions import (session_save, session_load, session_list, session_thumb,
                       session_memory_update)
 import sessions as _sessions
 import memory as _memory
+import recall as _recall
 import pricing as _pricing
 from api_window import WindowApi
 from api_char import CharApi
@@ -1006,9 +1007,11 @@ def _memory_context(msgs, cloud):
                 log("记忆书：检索失败，退回全部条目: %s" % e)
                 _sel = _entries_all
         note = _memory.render_note(_sel, entries_b)
-        # 原文检索（2026-11-29）：条目被反复压缩后细节会蒸发，再从**未压缩原文**里翻几段。
+        # 原文检索（2026-11-29）：条目被反复压缩后细节会蒸发，再用内置的回想检索
+        # （recall.py）从**未压缩原文**里翻几段；只搜回想界面显示的正式内容
+        # （中文译文 / 玩家原话），不搜日语原文和 <> 标签。
         # 只在折叠区（0..start）里找，不和「最近原文窗口」重复；受预算裁剪。
-        _raw_note, _raw_n = "", 0
+        _raw_note, _raw_n, _raw_pos = "", 0, []
         try:
             _raw_k = int(_memory.cfg().get("retrieve_raw_k") or 0)
             _raw_chars = int(_memory.cfg().get("retrieve_raw_chars") or 0)
@@ -1016,7 +1019,7 @@ def _memory_context(msgs, cloud):
             _raw_k, _raw_chars = 0, 0
         if _raw_k > 0 and _raw_chars > 0 and start > 0 and _q:
             try:
-                _raw_note, _raw_n = _memory.retrieve_raw(
+                _raw_note, _raw_n, _raw_pos = _recall.search(
                     msgs, _q, k=_raw_k, hi=start,
                     max_chars=min(_raw_chars, max(300, entries_b // 2)))
             except Exception as e:
@@ -1034,7 +1037,8 @@ def _memory_context(msgs, cloud):
                ("，空洞 %d 条" % _hole["hole"]) if _hole["hole"] > 0 else "",
                ("，关键词检索注入 %d/%d 条" % (len(_sel), len(_entries_all)))
                if _sel is not _entries_all and _rk > 0 else "",
-               ("，原文检索 %d 段" % _raw_n) if _raw_n > 0 else ""))
+               ("，原文检索 %d 段（第 %s 条）"
+                % (_raw_n, "、".join(str(x) for x in _raw_pos[:4]))) if _raw_n > 0 else ""))
         if _hole["hole"] > 0:
             _memory_check_repair(msgs, _CUR_SLOT)
         return (msgs[start:], note) if start > 0 else (msgs, note)

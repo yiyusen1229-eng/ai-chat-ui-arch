@@ -25,11 +25,11 @@
 import json
 import math
 import os
-import re
 import time
 
 import cache_io
 import datadir
+import recall
 
 BASE = os.path.dirname(os.path.abspath(__file__))   # 程序目录（只读素材在这里）
 # 运行时缓存目录（缓存记忆书就放这儿）；跟 sessions / 角色 / 日志同一个数据根
@@ -74,9 +74,10 @@ DEFAULTS = {
     # 每轮按关键词检索注入几条记忆条目（0 = 关掉检索，回到「全部/最近」老行为）
     "retrieve_k": 8,
     # 2026-11-29：条目被反复压缩后细节会蒸发（实测「亲手做的皮筋」在 39 代卷宗里找不回来）。
-    # 这里再从**未压缩的原文**里翻 top-k 段相关对话一起注入；0 = 关。
+    # 这里交给内置的回想检索（recall.py）从**存档原文**里翻 top-k 段一起注入；
+    # 只搜回想界面显示的正式内容（中文译文 / 玩家原话），不搜日语原文和 <> 标签。0 = 关。
     "retrieve_raw_k": 2,
-    # 原文片段注入的字符上限（中日文约等于 token 数；别压过条目预算）
+    # 回想检索注入的字符上限（中日文约等于 token 数；别压过条目预算）
     "retrieve_raw_chars": 900,
 }
 
@@ -338,27 +339,9 @@ def render_note(entries, max_tokens=0):
 # 具体事就翻不出来。现在按**当前这一句**做 BM25-lite 关键词检索：
 #   命中 top-k 的相关条目 + 最近 2 条（保连续性）+ 「现在进行到哪儿」进度条目。
 # 纯本地计算，不花 API 钱；命中不到任何东西时回退成「最近的 k 条」。
-_KW_STOP = set("的了是我你他她它在地和与就都也很还又而但如果不没要会能可以这个那个"
-               "什么怎么为吗呢吧啊哦嗯嘛把被给让对从向于之其所以因为但是然后就是")
-
-
-def kw_tokens(text):
-    """中文按 2-gram、英文按单词切；整句都是停用词的 2-gram 丢掉。"""
-    t = str(text or "")
-    out = []
-    for m in re.finditer(r"[\u4e00-\u9fff]+", t):
-        s = m.group(0)
-        if len(s) == 1:
-            out.append(s)
-            continue
-        for i in range(len(s) - 1):
-            bg = s[i:i + 2]
-            if bg[0] in _KW_STOP and bg[1] in _KW_STOP:
-                continue
-            out.append(bg)
-    for w in re.findall(r"[a-zA-Z]{2,}", t):
-        out.append(w.lower())
-    return out
+# 分词规则在 recall.py（回想检索也用同一套 2-gram，避免两处漂移）。
+_KW_STOP = recall.KW_STOP
+kw_tokens = recall.kw_tokens
 
 
 def score_entries(entries, query):
@@ -428,111 +411,21 @@ def retrieve_entries(entries, query, k=8, keep_recent=2):
 
 
 # ---------- 原文检索（2026-11-29）----------
-# 记忆条目是「印象」：反复压缩后具体细节（某件东西、某句约定）会蒸发。
-# 这里对**未压缩的 session 原文**建 BM25-lite 索引，按玩家这一句翻出 top-k 段，
-# 命中就在注入时带上一小段原文（受字符上限裁剪）——条目再粗，也能翻回原话。
-# 索引按「历史只增不减」增量维护，每轮只切新进来的一两条消息，不重扫全量。
-_RAW = {"n": 0, "toks": [], "df": {}, "total": 0, "last": ""}
-RAW_LINE_CHARS = 220           # 单条消息注入时最多这么多字
-
-
+# 实现在 recall.py 一层：只搜「回想界面显示出来的正式内容」（她的中文译文 + 玩家原话），
+# 不搜日语原文（ja）和 <> 标签；索引增量维护。这里保留入口给旧调用 / 自测。
 def _raw_reset():
-    _RAW.update({"n": 0, "toks": [], "df": {}, "total": 0, "last": ""})
-
-
-def _raw_content(msgs, i):
-    try:
-        return (msgs[i] or {}).get("content") or ""
-    except Exception:
-        return ""
-
-
-def _raw_index(msgs, hi):
-    """把 msgs[0:hi] 增量索引进 _RAW；历史变短 / 内容对不上就重建。"""
-    hi = max(0, int(hi))
-    if hi < _RAW["n"]:
-        _raw_reset()
-    elif _RAW["n"] > 0 and _raw_content(msgs, _RAW["n"] - 1)[:32] != _RAW["last"]:
-        _raw_reset()
-    while _RAW["n"] < hi:
-        toks = kw_tokens(_raw_content(msgs, _RAW["n"]))
-        _RAW["toks"].append(toks)
-        _RAW["total"] += len(toks)
-        for t in set(toks):
-            _RAW["df"][t] = _RAW["df"].get(t, 0) + 1
-        _RAW["n"] += 1
-    if _RAW["n"] > 0:
-        _RAW["last"] = _raw_content(msgs, _RAW["n"] - 1)[:32]
-    return _RAW
+    recall.reset()
 
 
 def retrieve_raw(msgs, query, k=2, hi=None, max_chars=900, window=1):
     """按关键词从**未压缩原文**里翻出相关片段；返回 (注入文本, 段数)。
 
-    · 只在 [0, hi) 里找（hi = 最近原文窗口起点，避免和原文窗口重复）；
-    · 每个命中带前后 window 条做上下文；
-    · 单条消息按 220 字截断，总长受 max_chars 限制；
-    · 命中不到（或不足 2 个不同关键词同时出现）就返回空串。
+    实现已搬到 recall.py（2026-11-29）；新代码请直接用 recall.search()。
     """
-    msgs = msgs or []
-    hi = len(msgs) if hi is None else min(len(msgs), max(0, int(hi)))
-    qt = set(kw_tokens(query))
-    if hi <= 0 or not qt:
-        return "", 0
-    _raw_index(msgs, hi)
-    n = _RAW["n"]
-    if n <= 0:
-        return "", 0
-    matched_min = 2 if len(qt) >= 2 else 1
-    avg = (_RAW["total"] / float(n)) or 1.0
-    df = _RAW["df"]
-    idf = {t: math.log(1 + (n - df.get(t, 0) + 0.5) / (df.get(t, 0) + 0.5)) for t in qt}
-    k1, b = 1.2, 0.75
-    scored = []
-    for i in range(n):
-        toks = _RAW["toks"][i]
-        tf = {}
-        for t in toks:
-            if t in qt:
-                tf[t] = tf.get(t, 0) + 1
-        if len(tf) < matched_min:
-            continue
-        s = 0.0
-        for t, f in tf.items():
-            s += idf[t] * (f * (k1 + 1)) / (f + k1 * (1 - b + b * len(toks) / avg))
-        if s > 0:
-            scored.append((s, i))
-    if not scored:
-        return "", 0
-    scored.sort(key=lambda x: -x[0])
-    picks = sorted({i for _s, i in scored[:max(1, int(k or 1))]})
-    # 合并成窗口（相邻 / 重叠的合成一段）
-    ranges, w = [], max(0, int(window or 0))
-    for i in picks:
-        a, b = max(0, i - w), min(n - 1, i + w)
-        if ranges and a <= ranges[-1][1] + 1:
-            ranges[-1] = (ranges[-1][0], max(ranges[-1][1], b))
-        else:
-            ranges.append((a, b))
-    limit = max(0, int(max_chars or 0))
-    lines, used = [], 0
-    for a, b in ranges:
-        for j in range(a, b + 1):
-            txt = _raw_content(msgs, j).strip().replace("\n", " ")
-            if not txt:
-                continue
-            if len(txt) > RAW_LINE_CHARS:
-                txt = txt[:RAW_LINE_CHARS] + "…"
-            role = "玩家" if (msgs[j] or {}).get("role") == "user" else "和纱"
-            line = "[%d] %s：%s" % (j, role, txt)
-            if lines and used + len(line) > limit:
-                break
-            lines.append(line)
-            used += len(line)
-    if not lines:
-        return "", 0
-    return ("【翻到的旧原文（按关键词翻出来的，不是这轮说的；用你自己的口气提，不要照抄）】\n"
-            + "\n".join(lines)), len(ranges)
+    txt, nseg, _pos = recall.search(msgs, query, k=k, hi=hi,
+                                    max_chars=max_chars, window=window)
+    return txt, nseg
+
 
 
 def derived_covered(entries):
