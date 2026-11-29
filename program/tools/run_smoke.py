@@ -125,6 +125,7 @@ STEPS = [
     ("核心", "窗口接口归属 8 项", "py", ["tools/test_window_api.py"], 60),
     ("核心", "数据清理 59 项", "py", ["tools/test_cleanup.py"], 120),
     ("核心", "便携包排除私有素材 12 项", "py", ["tools/test_pack_assets.py"], 60),
+    ("核心", "记忆书关键词检索 12 项", "py", ["tools/test_memory_retrieve.py"], 60),
     ("核心", "演出状态机 23 项", "node", ["tools/test_perf.js"], 120),
     ("核心", "交叉淡化 31 项", "node", ["tools/test_fade.js"], 120),
     ("核心", "演出配置前端 16 项", "node", ["tools/test_perfcfg.js"], 120),

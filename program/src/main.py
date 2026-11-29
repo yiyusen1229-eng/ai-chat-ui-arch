@@ -980,16 +980,38 @@ def _memory_context(msgs, cloud):
                 % ("成功" if ok else "失败", n, covered))
         start = min(aligned, covered) if covered else 0
         r = _memory.runtime()
-        note = _memory.render_note(r.get("entries") or [], entries_b)
+        # 关键词检索（2026-11-28）：按「玩家这一句」挑相关记忆条目，再拼成注入文字。
+        # 检索关掉 / 出错 / 条目没命中 → 回退成原来的「全部条目（受预算裁剪）」。
+        _entries_all = r.get("entries") or []
+        _sel = _entries_all
+        _rk = 0
+        try:
+            _rk = int(_memory.cfg().get("retrieve_k") or 0)
+        except Exception:
+            _rk = 0
+        if _rk > 0 and _entries_all:
+            _q = ""
+            for _m in reversed(msgs):
+                if isinstance(_m, dict) and (_m.get("role") or "") == "user":
+                    _q = _m.get("content") or ""
+                    break
+            try:
+                _sel = _memory.retrieve_entries(_entries_all, _q, _rk)
+            except Exception as e:
+                log("记忆书：检索失败，退回全部条目: %s" % e)
+                _sel = _entries_all
+        note = _memory.render_note(_sel, entries_b)
         turn = int(r.get("turns") or 0) + 1
         _memory.runtime_set(turns=turn, window_start=start)
         repack = int(_memory.cfg()["repack_turns"])
         if covered and aligned > covered and repack > 0 and turn % repack == 0:
             _repack_async(msgs, covered, aligned)
         _hole = _memory.holes(r.get("entries") or [], covered)
-        log("记忆书：估算 %d / 阈值 %d，发最近 %d 条（共 %d 条，%d 条记忆%s）"
+        log("记忆书：估算 %d / 阈值 %d，发最近 %d 条（共 %d 条，%d 条记忆%s）%s"
             % (total, trig, len(msgs) - start, len(msgs), len(r.get("entries") or []),
-               ("，空洞 %d 条" % _hole["hole"]) if _hole["hole"] > 0 else ""))
+               ("，空洞 %d 条" % _hole["hole"]) if _hole["hole"] > 0 else "",
+               ("，关键词检索注入 %d/%d 条" % (len(_sel), len(_entries_all)))
+               if _sel is not _entries_all and _rk > 0 else ""))
         if _hole["hole"] > 0:
             _memory_check_repair(msgs, _CUR_SLOT)
         return (msgs[start:], note) if start > 0 else (msgs, note)

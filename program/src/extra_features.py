@@ -38,7 +38,12 @@ def available():
 
 
 def load(name):
-    """从扩展包的 src/ 导入模块；没有扩展包 / 导入失败都返回 None（调用方走降级路径）。"""
+    """从扩展包的 src/ 导入模块；没有扩展包 / 导入失败都返回 None（调用方走降级路径）。
+
+    扩展模块**改过源码就自动重载**（按文件 mtime 判断）：开发扩展包时不用重启整个程序。
+    **依赖模块也会一起检查重载**（`portrait_ext` 依赖 `portrait_equip`/`portrait_ai`）——
+    2026-11-28 踩过：只重载了 `portrait_ext`，`portrait_ai` 还是旧的 → AttributeError → 立绘逻辑整块被跳过。
+    """
     d = dir_()
     if not d or not name:
         return None
@@ -46,6 +51,35 @@ def load(name):
     if os.path.isdir(src) and src not in sys.path:
         sys.path.insert(0, src)
     try:
-        return __import__(name)
+        return _load_one(name, src)
     except Exception:
         return None
+
+
+def _load_one(name, src):
+    import importlib
+    mod = sys.modules.get(name)
+    path = os.path.join(src, name + ".py")
+    try:
+        mtime = os.path.getmtime(path) if os.path.isfile(path) else 0
+    except OSError:
+        mtime = 0
+    if mod is None:
+        for dep in _DEPS.get(name, ()):        # 依赖先加载好再导入自己
+            _load_one(dep, src)
+        mod = __import__(name)
+        _SEEN_MTIME[name] = mtime
+        return mod
+    if mtime and _SEEN_MTIME.get(name, 0) != mtime:
+        for dep in _DEPS.get(name, ()):        # 依赖改过就顺手重载（无改动会直接返回缓存）
+            _load_one(dep, src)
+        mod = importlib.reload(mod)
+        _SEEN_MTIME[name] = mtime
+    return mod
+
+
+_SEEN_MTIME = {}
+# 扩展模块的依赖关系（改 A 时要把用到它的 B 的先重载）
+_DEPS = {"portrait_ext": ("portrait_equip", "portrait_ai"),
+         "portrait_ai": ("portrait_equip",),
+         "sprite_layers": ("portrait_equip",)}

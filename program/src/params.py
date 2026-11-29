@@ -143,6 +143,10 @@ PARAMS = [
     P("memory.async_chunks", "记忆", "后台打包块数", lambda: _m("memory").DEFAULTS["async_chunks"],
       "块", (0, 20), "memory.json", "后台做，不影响回复；调大可能和对话抢模型", "低",
       "日志「记忆书：后台打包」"),
+    P("memory.retrieve_k", "记忆", "关键词检索注入条目数",
+      lambda: _m("memory").DEFAULTS["retrieve_k"], "条", (0, 40), "memory.json",
+      "按玩家这句话检索相关记忆条目；0 = 关掉检索（回到全部/最近）", "低",
+      "日志「记忆书：…关键词检索注入 n/m 条」"),
 
     # ---------------- 人设/世界书 ----------------
     P("worldbook.depth", "人设/世界书", "关键词扫描最近几条消息",

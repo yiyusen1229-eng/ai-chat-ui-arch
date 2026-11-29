@@ -23,7 +23,9 @@
   3. 只增量总结新被折叠的那一段，老条目不重算（重算会漂移）。
 """
 import json
+import math
 import os
+import re
 import time
 
 import cache_io
@@ -69,6 +71,8 @@ DEFAULTS = {
     "sync_chunks": 1,
     # 后台打包一次最多做几块
     "async_chunks": 6,
+    # 每轮按关键词检索注入几条记忆条目（0 = 关掉检索，回到「全部/最近」老行为）
+    "retrieve_k": 8,
 }
 
 
@@ -322,6 +326,100 @@ def render_note(entries, max_tokens=0):
     parts.append("如果这里没有相关的内容，就用「记不太清了」这类模糊的说法带过，"
                  "不要编造具体细节。")
     return "\n".join(parts)
+
+
+# ---------- 关键词检索（2026-11-28 用户要求：记忆书也按关键词检索相关内容）----------
+# 以前每轮把「全部条目」塞进 system；条目多了又受预算限制，只能丢最老的 → 早先的
+# 具体事就翻不出来。现在按**当前这一句**做 BM25-lite 关键词检索：
+#   命中 top-k 的相关条目 + 最近 2 条（保连续性）+ 「现在进行到哪儿」进度条目。
+# 纯本地计算，不花 API 钱；命中不到任何东西时回退成「最近的 k 条」。
+_KW_STOP = set("的了是我你他她它在地和与就都也很还又而但如果不没要会能可以这个那个"
+               "什么怎么为吗呢吧啊哦嗯嘛把被给让对从向于之其所以因为但是然后就是")
+
+
+def kw_tokens(text):
+    """中文按 2-gram、英文按单词切；整句都是停用词的 2-gram 丢掉。"""
+    t = str(text or "")
+    out = []
+    for m in re.finditer(r"[\u4e00-\u9fff]+", t):
+        s = m.group(0)
+        if len(s) == 1:
+            out.append(s)
+            continue
+        for i in range(len(s) - 1):
+            bg = s[i:i + 2]
+            if bg[0] in _KW_STOP and bg[1] in _KW_STOP:
+                continue
+            out.append(bg)
+    for w in re.findall(r"[a-zA-Z]{2,}", t):
+        out.append(w.lower())
+    return out
+
+
+def score_entries(entries, query):
+    """query 与条目的 BM25-lite 相关度；返回按分数降序的 [(score, index)]。"""
+    entries = entries or []
+    q = kw_tokens(query)
+    if not q or not entries:
+        return []
+    qt = set(q)
+    docs = [kw_tokens(e.get("text") or "") for e in entries]
+    df = {}
+    for toks in docs:
+        for t in set(toks):
+            df[t] = df.get(t, 0) + 1
+    n = max(1, len(entries))
+    idf = {t: math.log(1 + (n - df.get(t, 0) + 0.5) / (df.get(t, 0) + 0.5)) for t in qt}
+    avg = (sum(len(d) for d in docs) / float(n)) or 1.0
+    k1, b = 1.2, 0.75
+    out = []
+    for i, toks in enumerate(docs):
+        tf = {}
+        for t in toks:
+            if t in qt:
+                tf[t] = tf.get(t, 0) + 1
+        if not tf:
+            continue
+        s = 0.0
+        for t, f in tf.items():
+            s += idf[t] * (f * (k1 + 1)) / (f + k1 * (1 - b + b * len(toks) / avg))
+        out.append((s, i))
+    out.sort(key=lambda x: -x[0])
+    return out
+
+
+def retrieve_entries(entries, query, k=8, keep_recent=2):
+    """按关键词挑出这一轮要注入的记忆条目（按时间顺序返回）。
+
+    - 命中 top-k（分数 > 0）；
+    - 最近 keep_recent 条一定带上（续接当前剧情）；
+    - 「现在进行到哪儿」进度条目一定带上；
+    - 一条都没命中 → 回退成最近的 max(1,k) 条（不是全塞）。
+    """
+    entries = list(entries or [])
+    if not entries:
+        return []
+    k = max(0, int(k or 0))
+    keep_recent = max(0, int(keep_recent or 0))
+    scored = score_entries(entries, query) if k else []
+    hits = [entries[i] for sc, i in scored[:k] if sc > 0]
+    picked = [e for e in entries if (e.get("kind") or "") == "progress"]
+    picked += hits
+    picked += entries[-keep_recent:] if keep_recent else []
+    if not hits:
+        # 一条都没命中：别把 40 条全塞进去，只给「进度 + 最近 k 条」
+        picked = [e for e in entries if (e.get("kind") or "") == "progress"]
+        picked += entries[-max(1, k or 1):]
+    # 去重 + 保持时间顺序（注入时读起来是「按时间排列的回忆」）
+    out, seen = [], set()
+    for e in picked:
+        if id(e) in seen:
+            continue
+        seen.add(id(e))
+        out.append(e)
+    order = {id(e): i for i, e in enumerate(entries)}
+    out.sort(key=lambda e: order.get(id(e), 0))
+    return out
 
 
 def derived_covered(entries):
