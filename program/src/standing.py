@@ -42,6 +42,13 @@ MAX_INPUT_CHARS = 3000           # 送给模型的对话上限（从后往前截
 MIN_STAGE = 2                    # 阶段 1（刚认识）没什么可总结的，等关系动过再生成
 RETRY_COOLDOWN_S = 1800          # 同一阶段失败过就等半小时再试，别每轮都打模型
 
+# 2026-11-29：以前这里复用 main._mem_llm 的默认系统提示（记忆书的「只输出 JSON」），
+# 而这个 PROMPT 要的是「- 短句」→ 模型听系统的，吐一坨 JSON，被 _clean 截成
+# 「- [ / - {"role":"assistant","content":"…」塞进 standing.json，每轮注入损坏的关系摘要。
+# 所以本模块必须带自己的 SYS，并且 _clean 拒收 JSON。
+SYS = ("你是关系摘要整理器。用 3~6 行短句写「两人关系现在到哪一步」，"
+       "每行以「- 」开头。不要输出 JSON、不要标题、不要解释、不要引号。")
+
 PROMPT = """你只做一件事：用 3~6 行短句，写清楚「两人关系现在到哪一步」。
 要求：
 - 每行以「- 」开头，一行一件事，不要空行、不要标题、不要解释、不要引号。
@@ -147,8 +154,25 @@ def status():
 
 # ------------------------------------------------------------------ 摘要
 
+def _looks_like_json(raw):
+    """模型输出是不是 JSON 垃圾（关系摘要要求「- 短句」，出现 JSON 就是提示词串了）。"""
+    s = (raw or "").strip()
+    if not s:
+        return False
+    if s[0] in "[{":
+        return True
+    return any(m in s for m in ('"role"', '"content"', '"text"', '{"', '["'))
+
+
 def _clean(raw):
-    """把模型输出收拾成 3~6 行、每行 ≤80 字、总共 ≤600 字"""
+    """把模型输出收拾成 3~6 行、每行 ≤80 字、总共 ≤600 字。
+
+    2026-11-29：以前 _mem_llm 的系统提示是「只输出 JSON」，模型于是把关系摘要写成
+    JSON 数组，_clean 逐行收拾后成了「- [ / - {"role":"assistant"…」这种垃圾，还每轮注入。
+    现在 JSON 一律当失败（返回空 → build 保留旧版，日志 WARN），并跳过 JSON 行。
+    """
+    if _looks_like_json(raw):
+        return ""
     lines = []
     for line in (raw or "").splitlines():
         t = line.strip().strip("`")
@@ -158,6 +182,8 @@ def _clean(raw):
                 break
         t = t.strip().strip("「」\"'“”")
         if not t:
+            continue
+        if t[0] in "[{]" or '"role"' in t or '{"' in t:
             continue
         if len(t) > MAX_LINE_CHARS:
             t = t[:MAX_LINE_CHARS]

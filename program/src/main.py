@@ -896,12 +896,15 @@ def _stage_llm(system, user, max_tokens=6, timeout=20):
 persona_stage.set_llm(_stage_llm)      # 关系阶段用云端只回一个数字
 
 
-def _mem_llm(prompt, max_tokens=1200, timeout=90):
+def _mem_llm(prompt, max_tokens=1200, timeout=90, system=None):
     """给记忆书用的模型调用：不加载人设，只让它把一段对话压成条目。
 
     WA2_MEM_URL 可以把这一步单独指到别的端点（自测用假模型时不烧真实 token）。
     其它情况走和聊天同一套路由（角色配置 → 全局）—— 以前写死 cloud_cfg()，
     用户换到 OpenCode 后记忆书摘要还在扣 DeepSeek 官网的钱。
+
+    `system`：默认是记忆书的「只输出 JSON」。常驻记忆书要「- 短句」格式，
+    必须自己传 standing.SYS（2026-11-29 踩过：两处共用 JSON 提示 → 关系摘要成了 JSON 垃圾）。
     """
     cfg = dict(aux_cfg())
     _env = os.environ.get("WA2_MEM_URL")
@@ -913,7 +916,7 @@ def _mem_llm(prompt, max_tokens=1200, timeout=90):
     model = cfg.get("model") or DEFAULT_MODEL
     payload = {
         "model": model,
-        "messages": [{"role": "system", "content": _memory.SUM_SYSTEM},
+        "messages": [{"role": "system", "content": system or _memory.SUM_SYSTEM},
                      {"role": "user", "content": prompt}],
         "stream": False,
         "max_tokens": max_tokens,
@@ -938,7 +941,9 @@ def _mem_llm(prompt, max_tokens=1200, timeout=90):
 
 
 # 常驻记忆书的关系摘要（#3）：用同一个便宜模型，只要 3~6 行短句
-standing.set_llm(lambda prompt: _mem_llm(prompt, max_tokens=400, timeout=60))
+# （系统提示必须用 standing.SYS —— 不能用记忆书那份「只输出 JSON」，否则摘要变 JSON 垃圾）
+standing.set_llm(lambda prompt: _mem_llm(prompt, max_tokens=400, timeout=60,
+                                        system=standing.SYS))
 
 
 def _memory_context(msgs, cloud):
@@ -989,29 +994,47 @@ def _memory_context(msgs, cloud):
             _rk = int(_memory.cfg().get("retrieve_k") or 0)
         except Exception:
             _rk = 0
+        _q = ""
+        for _m in reversed(msgs):
+            if isinstance(_m, dict) and (_m.get("role") or "") == "user":
+                _q = _m.get("content") or ""
+                break
         if _rk > 0 and _entries_all:
-            _q = ""
-            for _m in reversed(msgs):
-                if isinstance(_m, dict) and (_m.get("role") or "") == "user":
-                    _q = _m.get("content") or ""
-                    break
             try:
                 _sel = _memory.retrieve_entries(_entries_all, _q, _rk)
             except Exception as e:
                 log("记忆书：检索失败，退回全部条目: %s" % e)
                 _sel = _entries_all
         note = _memory.render_note(_sel, entries_b)
+        # 原文检索（2026-11-29）：条目被反复压缩后细节会蒸发，再从**未压缩原文**里翻几段。
+        # 只在折叠区（0..start）里找，不和「最近原文窗口」重复；受预算裁剪。
+        _raw_note, _raw_n = "", 0
+        try:
+            _raw_k = int(_memory.cfg().get("retrieve_raw_k") or 0)
+            _raw_chars = int(_memory.cfg().get("retrieve_raw_chars") or 0)
+        except Exception:
+            _raw_k, _raw_chars = 0, 0
+        if _raw_k > 0 and _raw_chars > 0 and start > 0 and _q:
+            try:
+                _raw_note, _raw_n = _memory.retrieve_raw(
+                    msgs, _q, k=_raw_k, hi=start,
+                    max_chars=min(_raw_chars, max(300, entries_b // 2)))
+            except Exception as e:
+                log("记忆书：原文检索失败（本轮不带原文片段）: %s" % e)
+        if _raw_note:
+            note = (note + "\n\n" + _raw_note) if note else _raw_note
         turn = int(r.get("turns") or 0) + 1
         _memory.runtime_set(turns=turn, window_start=start)
         repack = int(_memory.cfg()["repack_turns"])
         if covered and aligned > covered and repack > 0 and turn % repack == 0:
             _repack_async(msgs, covered, aligned)
         _hole = _memory.holes(r.get("entries") or [], covered)
-        log("记忆书：估算 %d / 阈值 %d，发最近 %d 条（共 %d 条，%d 条记忆%s）%s"
+        log("记忆书：估算 %d / 阈值 %d，发最近 %d 条（共 %d 条，%d 条记忆%s）%s%s"
             % (total, trig, len(msgs) - start, len(msgs), len(r.get("entries") or []),
                ("，空洞 %d 条" % _hole["hole"]) if _hole["hole"] > 0 else "",
                ("，关键词检索注入 %d/%d 条" % (len(_sel), len(_entries_all)))
-               if _sel is not _entries_all and _rk > 0 else ""))
+               if _sel is not _entries_all and _rk > 0 else "",
+               ("，原文检索 %d 段" % _raw_n) if _raw_n > 0 else ""))
         if _hole["hole"] > 0:
             _memory_check_repair(msgs, _CUR_SLOT)
         return (msgs[start:], note) if start > 0 else (msgs, note)

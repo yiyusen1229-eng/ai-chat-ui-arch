@@ -241,6 +241,35 @@ def main():
     except Exception as e:
         check("空洞自愈流程没抛异常", False, "%s: %s" % (type(e).__name__, e))
 
+    # ---- 2026-11-29：用户报「还是想不起来」，查出一次压缩把卷宗压到 39 代 ----
+    print("\n[15] 压缩护栏：不许无限代重压（细节蒸发）")
+    def two_llm(prompt):
+        return json.dumps({"entries": [{"text": "合并A", "kind": "event"},
+                                       {"text": "合并B", "kind": "event"}]}, ensure_ascii=False)
+    level0 = [{"text": "要点%d" % i, "kind": "summary", "level": 0,
+               "from": [i * 10, (i + 1) * 10]} for i in range(60)]
+    comp3, did3, _err3 = M.compact_entries(level0, two_llm)
+    lv3 = [M.entry_level(e) for e in comp3]
+    check("单次压缩代数有上限", did3 and max(lv3) <= M.MAX_COMPACT_PASSES, max(lv3))
+    check("没把早期剧情压成一条", M.derived_covered(comp3) == 600, M.derived_covered(comp3))
+    check("条目确实变少（还在压）", len(comp3) < len(level0), len(comp3))
+    capped = [{"text": "老卷宗%d" % i, "kind": "summary",
+               "level": M.MAX_SUMMARY_LEVEL, "from": [i * 10, (i + 1) * 10]}
+              for i in range(48)]
+    comp4, did4, _err4 = M.compact_entries(capped, two_llm)
+    check("到层级封顶就不再合并（保留细节）", did4 is False and len(comp4) == 48,
+          "%s / %d" % (did4, len(comp4)))
+
+    def same_llm(prompt):
+        return json.dumps({"entries": [{"text": "重复%d" % k, "kind": "event"}
+                                       for k in range(10)]}, ensure_ascii=False)
+    comp5, did5, _err5 = M.compact_entries(level0, same_llm)
+    check("模型没压短就停（不原地打转）", did5 is False and len(comp5) == 60,
+          "%s / %d" % (did5, len(comp5)))
+    check("护栏常量在合理范围（≤10 代 / 层级 ≤6）",
+          M.MAX_COMPACT_PASSES <= 10 and M.MAX_SUMMARY_LEVEL <= 6,
+          (M.MAX_COMPACT_PASSES, M.MAX_SUMMARY_LEVEL))
+
     print("\n" + ("全部通过" if not FAILS else "有 %d 项失败: %s" % (len(FAILS), FAILS)))
     return 1 if FAILS else 0
 

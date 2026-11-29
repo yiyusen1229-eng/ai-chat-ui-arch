@@ -73,6 +73,11 @@ DEFAULTS = {
     "async_chunks": 6,
     # 每轮按关键词检索注入几条记忆条目（0 = 关掉检索，回到「全部/最近」老行为）
     "retrieve_k": 8,
+    # 2026-11-29：条目被反复压缩后细节会蒸发（实测「亲手做的皮筋」在 39 代卷宗里找不回来）。
+    # 这里再从**未压缩的原文**里翻 top-k 段相关对话一起注入；0 = 关。
+    "retrieve_raw_k": 2,
+    # 原文片段注入的字符上限（中日文约等于 token 数；别压过条目预算）
+    "retrieve_raw_chars": 900,
 }
 
 
@@ -422,6 +427,114 @@ def retrieve_entries(entries, query, k=8, keep_recent=2):
     return out
 
 
+# ---------- 原文检索（2026-11-29）----------
+# 记忆条目是「印象」：反复压缩后具体细节（某件东西、某句约定）会蒸发。
+# 这里对**未压缩的 session 原文**建 BM25-lite 索引，按玩家这一句翻出 top-k 段，
+# 命中就在注入时带上一小段原文（受字符上限裁剪）——条目再粗，也能翻回原话。
+# 索引按「历史只增不减」增量维护，每轮只切新进来的一两条消息，不重扫全量。
+_RAW = {"n": 0, "toks": [], "df": {}, "total": 0, "last": ""}
+RAW_LINE_CHARS = 220           # 单条消息注入时最多这么多字
+
+
+def _raw_reset():
+    _RAW.update({"n": 0, "toks": [], "df": {}, "total": 0, "last": ""})
+
+
+def _raw_content(msgs, i):
+    try:
+        return (msgs[i] or {}).get("content") or ""
+    except Exception:
+        return ""
+
+
+def _raw_index(msgs, hi):
+    """把 msgs[0:hi] 增量索引进 _RAW；历史变短 / 内容对不上就重建。"""
+    hi = max(0, int(hi))
+    if hi < _RAW["n"]:
+        _raw_reset()
+    elif _RAW["n"] > 0 and _raw_content(msgs, _RAW["n"] - 1)[:32] != _RAW["last"]:
+        _raw_reset()
+    while _RAW["n"] < hi:
+        toks = kw_tokens(_raw_content(msgs, _RAW["n"]))
+        _RAW["toks"].append(toks)
+        _RAW["total"] += len(toks)
+        for t in set(toks):
+            _RAW["df"][t] = _RAW["df"].get(t, 0) + 1
+        _RAW["n"] += 1
+    if _RAW["n"] > 0:
+        _RAW["last"] = _raw_content(msgs, _RAW["n"] - 1)[:32]
+    return _RAW
+
+
+def retrieve_raw(msgs, query, k=2, hi=None, max_chars=900, window=1):
+    """按关键词从**未压缩原文**里翻出相关片段；返回 (注入文本, 段数)。
+
+    · 只在 [0, hi) 里找（hi = 最近原文窗口起点，避免和原文窗口重复）；
+    · 每个命中带前后 window 条做上下文；
+    · 单条消息按 220 字截断，总长受 max_chars 限制；
+    · 命中不到（或不足 2 个不同关键词同时出现）就返回空串。
+    """
+    msgs = msgs or []
+    hi = len(msgs) if hi is None else min(len(msgs), max(0, int(hi)))
+    qt = set(kw_tokens(query))
+    if hi <= 0 or not qt:
+        return "", 0
+    _raw_index(msgs, hi)
+    n = _RAW["n"]
+    if n <= 0:
+        return "", 0
+    matched_min = 2 if len(qt) >= 2 else 1
+    avg = (_RAW["total"] / float(n)) or 1.0
+    df = _RAW["df"]
+    idf = {t: math.log(1 + (n - df.get(t, 0) + 0.5) / (df.get(t, 0) + 0.5)) for t in qt}
+    k1, b = 1.2, 0.75
+    scored = []
+    for i in range(n):
+        toks = _RAW["toks"][i]
+        tf = {}
+        for t in toks:
+            if t in qt:
+                tf[t] = tf.get(t, 0) + 1
+        if len(tf) < matched_min:
+            continue
+        s = 0.0
+        for t, f in tf.items():
+            s += idf[t] * (f * (k1 + 1)) / (f + k1 * (1 - b + b * len(toks) / avg))
+        if s > 0:
+            scored.append((s, i))
+    if not scored:
+        return "", 0
+    scored.sort(key=lambda x: -x[0])
+    picks = sorted({i for _s, i in scored[:max(1, int(k or 1))]})
+    # 合并成窗口（相邻 / 重叠的合成一段）
+    ranges, w = [], max(0, int(window or 0))
+    for i in picks:
+        a, b = max(0, i - w), min(n - 1, i + w)
+        if ranges and a <= ranges[-1][1] + 1:
+            ranges[-1] = (ranges[-1][0], max(ranges[-1][1], b))
+        else:
+            ranges.append((a, b))
+    limit = max(0, int(max_chars or 0))
+    lines, used = [], 0
+    for a, b in ranges:
+        for j in range(a, b + 1):
+            txt = _raw_content(msgs, j).strip().replace("\n", " ")
+            if not txt:
+                continue
+            if len(txt) > RAW_LINE_CHARS:
+                txt = txt[:RAW_LINE_CHARS] + "…"
+            role = "玩家" if (msgs[j] or {}).get("role") == "user" else "和纱"
+            line = "[%d] %s：%s" % (j, role, txt)
+            if lines and used + len(line) > limit:
+                break
+            lines.append(line)
+            used += len(line)
+    if not lines:
+        return "", 0
+    return ("【翻到的旧原文（按关键词翻出来的，不是这轮说的；用你自己的口气提，不要照抄）】\n"
+            + "\n".join(lines)), len(ranges)
+
+
 def derived_covered(entries):
     """「已经总结到第几条」= 所有条目覆盖区间的最大结尾。
 
@@ -509,10 +622,20 @@ def build_compact_prompt(entries):
         "请把它们合并压缩成 2~4 条要点，要求：\n"
         "1. 只保留对后续剧情有用的事实：人物关系变化、约定、重要事件、明确的喜好。\n"
         "2. 合并同类项，删掉琐碎细节；保留具体名字/地点/时间点。\n"
-        "3. 第三人称、一句话一条，不要写台词。\n"
-        "4. JSON 格式：{\"entries\":[{\"text\":\"...\",\"kind\":\"event|preference\"}]}\n"
+        "3. **尽量保留每一条里不同的事实**：具体物品、约定、称呼变化、地点——\n"
+        "   不要为了变短而把事实删掉（这些要点会被反复合并，删一次就永远找不回来）。\n"
+        "4. 第三人称、一句话一条，不要写台词。\n"
+        "5. JSON 格式：{\"entries\":[{\"text\":\"...\",\"kind\":\"event|preference\"}]}\n"
         "只输出这个 JSON。"
     )
+
+
+# 2026-11-29 护栏：以前 `for _ in range(40)` 一次调用能把卷宗压到 39 代
+# （每代都让模型重写一遍摘要 = 传话游戏），实测 3500 多条剧情只剩 11 条泛泛总结，
+# 「亲手做的皮筋」这类细节彻底蒸发。现在：单次最多压 8 代、只要模型没变少就停、
+# 卷宗层级封顶 5（6^5 足够覆盖几千条消息），到顶就保留条目而不是继续压。
+MAX_COMPACT_PASSES = 8
+MAX_SUMMARY_LEVEL = 5
 
 
 def compact_entries(entries, llm, max_entries=None, group=None,
@@ -528,7 +651,7 @@ def compact_entries(entries, llm, max_entries=None, group=None,
                                else c["max_summary_entries"]))
     cur = list(entries or [])
     done = False
-    for _ in range(40):
+    for _pass in range(MAX_COMPACT_PASSES):
         rest = [x for x in cur if (x.get("kind") or "") != "progress"]
         sums = [x for x in rest if (x.get("kind") or "") == "summary"]
         if len(rest) <= max_entries and len(sums) <= max_summaries:
@@ -547,6 +670,9 @@ def compact_entries(entries, llm, max_entries=None, group=None,
         if len(idxs) < 2:
             break
         picked = [cur[i] for i in sorted(idxs)]
+        # 层级封顶：再压就是第 N+1 代重写，细节只会更少 —— 宁可让条目多留几条
+        if max(entry_level(e) for e in picked) >= MAX_SUMMARY_LEVEL:
+            break
         try:
             raw = llm(build_compact_prompt(picked))
         except Exception as e:
@@ -554,6 +680,9 @@ def compact_entries(entries, llm, max_entries=None, group=None,
         new = parse_entries(raw)
         if not new:
             return cur, done, "压缩没有产出条目"
+        # 必须严格变少，否则模型在原地打转（会白烧 token、层级还一直涨）
+        if len(new) >= len(picked):
+            break
         fr = []
         for e in picked:
             fr.extend(e.get("from") or [])

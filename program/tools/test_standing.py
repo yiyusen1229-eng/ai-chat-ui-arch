@@ -174,6 +174,20 @@ def main():
           len((cleaned or {}).get("relation_summary", "")))
     check("超长行被截断", any(len(l) < 110 for l in lines) and len(lines) >= 5, lines[:2])
 
+    # 7b) 2026-11-29：模型输出 JSON 垃圾时不许写进 standing.json
+    #     （根因：_mem_llm 的系统提示是记忆书的「只输出 JSON」，和本模块要的「- 短句」打架）
+    standing.set_llm(lambda prompt: '[{"role":"assistant","content":"- 两人已确认关系"}]')
+    jb = standing.build(msgs(), 8)
+    check("模型输出 JSON：build 返回 None（保留旧版）", jb is None, jb)
+    check("旧摘要没被 JSON 覆盖",
+          '"role"' not in read(p).get("relation_summary", ""), read(p).get("relation_summary"))
+    check("_clean 直接拒收 JSON", standing._clean('[{"role":"assistant"}]') == "",
+          standing._clean('[{"role":"assistant"}]'))
+    check("_clean 也拒收整段对象", standing._clean('{"relation":"- 一行"}') == "",
+          standing._clean('{"relation":"- 一行"}'))
+    check("系统提示写明不要 JSON",
+          "JSON" in standing.SYS and "只输出 JSON" not in standing.SYS, standing.SYS)
+
     # 阶段 1 不生成；失败后同阶段冷却
     os.remove(p)
     standing.set_llm(fake_llm)
