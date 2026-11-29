@@ -135,12 +135,22 @@ def _ask(ctx, need, avoid=None):
     """调云端模型；返回 (原始文本, 错误)。
 
     测试里把这个函数换掉就能验「增量生成」而不联网（见 tools/test_choice.py）。
+
+    2026-11-29 修（用户实测选择分支 403 Forbidden）：以前这里裸 urllib 直连
+    `base_url + /v1/chat/completions`，只带 Content-Type/Authorization ——
+    聊天换到 OpenCode Go 网关后，缺 `User-Agent` / `x-opencode-session` 会被直接 403。
+    现在和聊天 / 记忆书一样走 `llm.generate`（同一个路由 + 同一套网关请求头）。
     """
-    cfg = _cloud_cfg()
-    if not (cfg["key"] and cfg["base"] and cfg["model"]):
+    try:
+        import llm
+        import main
+        cfg = main.chat_route() or {}
+    except Exception as e:
+        return "", "路由失败 %s" % e
+    if not (cfg.get("api_key") and cfg.get("base_url") and cfg.get("model")):
         return "", "没配云端模型"
     payload = {
-        "model": cfg["model"],
+        "model": cfg.get("model"),
         "messages": [{"role": "system", "content": prompt_for(need, avoid)},
                      {"role": "user", "content": ctx}],
         "stream": False,
@@ -148,14 +158,8 @@ def _ask(ctx, need, avoid=None):
         "reasoning_effort": "none",
     }
     try:
-        rq = urllib.request.Request(
-            cfg["base"] + "/v1/chat/completions",
-            data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
-            headers={"Content-Type": "application/json",
-                     "Authorization": "Bearer " + cfg["key"]})
-        with urllib.request.urlopen(rq, timeout=TIMEOUT_S) as r:
-            d = json.loads(r.read().decode("utf-8"))
-        return ((d["choices"][0].get("message") or {}).get("content") or "").strip(), ""
+        r = llm.generate(payload, cfg, timeout=TIMEOUT_S)
+        return (r.text or "").strip(), ""
     except Exception as e:
         applog.log("选择分支：模型调用失败 %s" % e, "WARN")
         return "", str(e)[:80]
