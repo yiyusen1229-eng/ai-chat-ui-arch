@@ -62,3 +62,9 @@ program/work_scratch/
 
 # 角色包「上次导出目录」之类的状态文件（正常落在 build_env/ 里，工具在 src 下跑会写到 src/）
 char_pack.json
+
+# ===== 本地工作 AI 用的文档（只在开发机保留，不进公开仓库）=====
+other/docs/不要动.md
+other/docs/交接速览.md
+other/docs/新对话交接说明.md
+/AGENTS.md
