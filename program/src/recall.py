@@ -33,7 +33,14 @@ _TAG_RE = re.compile(r"<[^>]{0,120}>")
 
 
 def kw_tokens(text):
-    """中文按 2-gram、英文按单词切；整句都是停用词的 2-gram 丢掉。"""
+    """中文按 2-gram、英文按单词切；含虚词的 2-gram 丢掉。
+
+    2026-11-29：以前只在「两个字都是虚词」时才丢（如「的了」），于是「做的」「我亲」
+    「的皮」这种半虚词 2-gram 也会被当关键词 —— 实测用户问「我亲手做的皮筋呢」时，
+    「……那种事，我也会做的。」这种无关对话靠「做的」混进检索结果。
+    现在只要 2-gram 里有一个字是虚词/代词就丢掉；「皮筋」「手腕」「天气」这类
+    实词 2-gram 不受影响。
+    """
     t = str(text or "")
     out = []
     for m in _CJK_RE.finditer(t):
@@ -43,7 +50,7 @@ def kw_tokens(text):
             continue
         for i in range(len(s) - 1):
             bg = s[i:i + 2]
-            if bg[0] in KW_STOP and bg[1] in KW_STOP:
+            if bg[0] in KW_STOP or bg[1] in KW_STOP:
                 continue
             out.append(bg)
     for w in _EN_RE.findall(t):
@@ -135,7 +142,14 @@ def ensure(msgs, hi):
 
 
 def hits(msgs, query, k=2, hi=None):
-    """按关键词打分，返回 [(score, idx)]（降序）。只在 [0, hi) 里找。"""
+    """按关键词打分，返回 [(score, idx)]（降序）。只在 [0, hi) 里找。
+
+    过滤规则（2026-11-29 修，踩过两次）：
+    · 以前要求「至少命中 2 个不同词」→ 用户问「我亲手做的皮筋呢」时，
+      「（把皮筋戴在她手上）」只命中「皮筋」一个词就被丢掉，只剩一句没头没尾的旧原文；
+    · 现在：命中**稀有词**（出现不超过全库 1% 的词，比如「皮筋」）就算；稀有词都没命中的，
+      要命中 ≥2 个词且分数不低于头名一半；问句全是常用词且只命中一个 → 不注入。
+    """
     msgs = msgs or []
     hi = len(msgs) if hi is None else min(len(msgs), max(0, int(hi)))
     qt = set(kw_tokens(query))
@@ -145,28 +159,43 @@ def hits(msgs, query, k=2, hi=None):
     n = _IDX["n"]
     if n <= 0:
         return []
-    # 只有 1 个关键词时不强求「至少命中 2 个」；否则要求命中 ≥2 个不同词，滤掉单字噪声
-    matched_min = 2 if len(qt) >= 2 else 1
     avg = (_IDX["total"] / float(n)) or 1.0
     df = _IDX["df"]
     idf = {t: math.log(1 + (n - df.get(t, 0) + 0.5) / (df.get(t, 0) + 0.5)) for t in qt}
+    # 稀有词：出现在 ≤1%（至少 3 条）文档里的词，才配单独当「关键词」
+    rare_cap = max(3, int(n * 0.01))
+    rare = {t for t in qt if 0 < df.get(t, 0) <= rare_cap}
     k1, b = 1.2, 0.75
-    out = []
+    scored = []
     for i in range(n):
         toks = _IDX["tokens"][i]
         tf = {}
         for t in toks:
             if t in qt:
                 tf[t] = tf.get(t, 0) + 1
-        if len(tf) < matched_min:
+        if not tf:
             continue
         s = 0.0
         for t, f in tf.items():
             s += idf[t] * (f * (k1 + 1)) / (f + k1 * (1 - b + b * len(toks) / avg))
         if s > 0:
+            scored.append((s, i, set(tf)))
+    if not scored:
+        return []
+    scored.sort(key=lambda x: -x[0])
+    best = scored[0][0]
+    out = []
+    for s, i, matched in scored:
+        if rare:
+            ok = bool(matched & rare) or (len(matched) >= 2 and s >= best * 0.5)
+        else:
+            # 全是常用词：要求命中 2 个词（问句只有 1 个词就说明信息量不够，不注入）
+            ok = len(matched) >= 2
+        if ok:
             out.append((s, i))
-    out.sort(key=lambda x: -x[0])
-    return out[:max(1, int(k or 1))]
+        if len(out) >= max(1, int(k or 1)):
+            break
+    return out
 
 
 def search(msgs, query, k=2, hi=None, max_chars=900, window=1):

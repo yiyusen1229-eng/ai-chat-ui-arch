@@ -1020,12 +1020,15 @@ def _memory_context(msgs, cloud):
         if _raw_k > 0 and _raw_chars > 0 and start > 0 and _q:
             try:
                 _raw_note, _raw_n, _raw_pos = _recall.search(
-                    msgs, _q, k=_raw_k, hi=start,
+                    msgs, _q, k=_raw_k, hi=start, window=2,
                     max_chars=min(_raw_chars, max(300, entries_b // 2)))
             except Exception as e:
                 log("记忆书：原文检索失败（本轮不带原文片段）: %s" % e)
         if _raw_note:
             note = (note + "\n\n" + _raw_note) if note else _raw_note
+            # 指令放在最后（离模型最近）：只给片段不给这句，模型仍会按人设说「不记得」
+            note += ("\n\n上面这些旧原文都是你亲身经历过的：玩家问起时就从这里回忆着回答，"
+                     "不要回答「不记得」「不知道」或反问对方。")
         turn = int(r.get("turns") or 0) + 1
         _memory.runtime_set(turns=turn, window_start=start)
         repack = int(_memory.cfg()["repack_turns"])

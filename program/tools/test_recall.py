@@ -68,6 +68,19 @@ check("动作/情绪元数据搜不到", recall.search(MSGS, "害羞 低头", k=
 # 7) 没命中 / 没意义的关键词
 check("无关问题不注入", recall.search(MSGS, "zzz qqq 12345")[1] == 0)
 check("空 query 不注入", recall.search(MSGS, "")[1] == 0)
+# 7b) 2026-11-29 修：短句查询不能被「至少命中 2 个词」过滤掉
+#     用户实测问「我亲手做的皮筋呢」时只翻到一句没头没尾的，模型仍然否认。
+recall.reset()
+_ts, _ns, _ps = recall.search(MSGS, "我亲手做的皮筋呢", k=3, hi=len(MSGS))
+check("用户实际问法能翻回多条", 0 in _ps and 1 in _ps, _ps)
+recall.reset()
+_tb, _nb, _pb = recall.search(MSGS, "皮筋呢", k=3, hi=len(MSGS))
+check("短句「皮筋呢」也能翻回多条", 0 in _pb and 1 in _pb, _pb)
+# 半虚词（做的/我亲/的皮）不该把无关对话带进来
+NOISE = MSGS + [{"role": "user", "content": "那种事我也会做的"}]
+recall.reset()
+_tn, _nn, _pn = recall.search(NOISE, "我亲手做的皮筋呢", k=3, hi=len(NOISE))
+check("半虚词不会把无关对话带进来", 6 not in _pn, _pn)
 # 8) hi 只在折叠区里找
 recall.reset()
 txt_hi, n_hi, pos_hi = recall.search(MSGS, "皮筋", k=2, hi=1)
@@ -95,7 +108,7 @@ recall.ensure([{"role": "user", "content": "新存档第一句"}], 1)
 check("换存档后索引重建", recall.search([{"role": "user", "content": "新存档第一句"}],
                                    "新存档", k=1, hi=1)[1] == 1)
 
-print("\n—— 回想检索：%d 项，失败 %d" % (20, len(FAILS)))
+print("\n—— 回想检索：%d 项，失败 %d" % (23, len(FAILS)))
 if FAILS:
     sys.exit(1)
 print("全部通过")
