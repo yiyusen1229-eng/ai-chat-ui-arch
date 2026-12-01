@@ -1,4 +1,4 @@
-# -*- coding: utf-8 -*-
+﻿# -*- coding: utf-8 -*-
 """一键跑自测（#11 测试三类化）。
 
     python tools/run_smoke.py               # 全部（含在线冒烟）
@@ -124,7 +124,7 @@ STEPS = [
     ("核心", "性能采样 59 项", "py", ["tools/test_perf_sample.py"], 120),
     ("核心", "窗口接口归属 8 项", "py", ["tools/test_window_api.py"], 60),
     ("核心", "数据清理 59 项", "py", ["tools/test_cleanup.py"], 120),
-    ("核心", "便携包排除私有素材 12 项", "py", ["tools/test_pack_assets.py"], 60),
+    ("核心", "便携包排除私有素材 21 项", "py", ["tools/test_pack_assets.py"], 60),
     ("核心", "记忆书关键词检索 12 项", "py", ["tools/test_memory_retrieve.py"], 60),
     ("核心", "回想关键词检索 23 项", "py", ["tools/test_recall.py"], 60),
     ("核心", "演出状态机 23 项", "node", ["tools/test_perf.js"], 120),

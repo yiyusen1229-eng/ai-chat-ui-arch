@@ -3,10 +3,12 @@
 
     cd program && .\\build_env\\venv\\Scripts\\python.exe tools\\test_pack_assets.py
 """
+import json
 import os
 import subprocess
 import sys
 import tempfile
+import zipfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import pack_assets  # noqa: E402
@@ -52,6 +54,22 @@ def main():
     # 测试占位角色
     touch(os.path.join(src, "新角色", "name.txt"))
 
+    # 2026-12-01：带真 key 的配置 / 备份 / 记忆书关系摘要（群友提醒 key 被打包进去）
+    import json as _json
+    with open(os.path.join(src, "和纱", "model.json"), "w", encoding="utf-8") as f:
+        _json.dump({"chat": {"base_url": "https://x", "api_key": "oc_sk_FAKE1234567890abcdef"},
+                    "director": {"key": "oc_sk_FAKE1234567890abcdef"}}, f)
+    with open(os.path.join(src, "director.json"), "w", encoding="utf-8") as f:
+        _json.dump({"key": "oc_sk_FAKE1234567890abcdef"}, f)
+    os.makedirs(os.path.join(src, "和纱", "memory"), exist_ok=True)
+    with open(os.path.join(src, "和纱", "memory", "standing.json"), "w", encoding="utf-8") as f:
+        _json.dump({"version": 1, "fixed": "【你是谁】固定设定",
+                    "relation_summary": "- 私人关系进度，不该给别人",
+                    "stage": 4, "source_msgs": 88}, f, ensure_ascii=False)
+    # 备份文件（带旧 key）不应进包
+    with open(os.path.join(src, "和纱", "model.json.cloud.bak"), "w", encoding="utf-8") as f:
+        _json.dump({"key": "sk-FAKE0123456789abcdef"}, f)
+
     # junction 挂进来的私有目录：必须不跟（Windows 下 mklink /J 不需要管理员）
     link = os.path.join(src, "和纱", "portrait", "挂进来的套装")
     target = os.path.join(tmp, "outside_portrait")
@@ -93,7 +111,40 @@ def main():
         check("不跟 junction（挂进来的私有套装不进包）",
               not any("挂进来的套装" in g for g in got), sorted(got))
 
-    total = 11 + (1 if make_junction else 0)
+    check("备份文件不进包", not any(".bak" in g for g in got), sorted(got))
+
+    # ---- 脱敏 + 密钥扫描（2026-12-01） ----
+    touched = pack_assets.sanitize_tree(dst)
+    check("脱敏有改动", any("model.json" in t for t in touched), touched)
+    mj = _json.load(open(os.path.join(dst, "和纱", "model.json"), encoding="utf-8"))
+    check("model.json 的 key 被清空",
+          mj["chat"]["api_key"] == "" and mj["director"]["key"] == "", mj)
+    dj = _json.load(open(os.path.join(dst, "director.json"), encoding="utf-8"))
+    check("director.json 的 key 被清空", dj.get("key") == "", dj)
+    st = _json.load(open(os.path.join(dst, "和纱", "memory", "standing.json"), encoding="utf-8"))
+    check("记忆书关系摘要被抹掉",
+          st.get("relation_summary") == "" and st.get("source_msgs") == 0, st)
+    check("固定设定保留", "固定设定" in st.get("fixed", ""), st.get("fixed"))
+    check("脱敏后扫不到密钥", pack_assets.scan_tree(dst) == [], pack_assets.scan_tree(dst))
+
+    poison = os.path.join(dst, "和纱", "poison.txt")
+    with open(poison, "w", encoding="utf-8") as f:
+        f.write("api_key = oc_sk_FAKE1234567890abcdef\n")
+    hits = pack_assets.scan_tree(dst)
+    check("扫描能发现漏网的 key", any("poison.txt" in h[0] for h in hits), hits)
+    os.remove(poison)
+    check("scan_text 认得三种形状",
+          pack_assets.scan_text("oc_sk_abc1234567890") == ["opencode"]
+          and pack_assets.scan_text("sk-abcdef0123456789abcdef") == ["deepseek"]
+          and "bearer" in pack_assets.scan_text("Authorization: Bearer abcdefghijklmnop123"),
+          pack_assets.scan_text("Authorization: Bearer abcdefghijklmnop123"))
+    zp = os.path.join(tmp, "leak.zip")
+    with zipfile.ZipFile(zp, "w") as z:
+        z.writestr("a/config.json", '{"api_key": "oc_sk_FAKE1234567890abcdef"}')
+    check("scan_zip 能发现 zip 里的 key", len(pack_assets.scan_zip(zp)) == 1,
+          pack_assets.scan_zip(zp))
+
+    total = 20 + (1 if make_junction else 0)
     print("\n—— pack_assets：%d 项，失败 %d" % (total, len(FAILS)))
     if FAILS:
         return 1

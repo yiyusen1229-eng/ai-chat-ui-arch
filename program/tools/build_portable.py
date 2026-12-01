@@ -8,7 +8,10 @@
 说明：
     · 包含 res/assets 全部素材、persona/worldbook、story_index、fewshot、char/
     · 不包含 sessions/（存档）、cache/、logs/
-    · config.json 默认不进 zip（避免把 key 带出去）；打完包后复制到本地运行目录
+    · config.json 默认不进 zip（避免把 key 带出去）；打完包后写一份**脱敏**的到本地运行目录
+    · 2026-12-01 用户反馈「API key 被打包进去了」后加的两道闸：
+        sanitize_tree(OUTDIR) 清空 model.json/director.json/config.json 里的密钥 +
+        抹掉记忆书关系摘要；再用 scan_tree / scan_zip 扫「像密钥」的字符串，扫到就中止。
 """
 import io
 import os
@@ -116,13 +119,31 @@ def _copy_into(src, name):
 for f in ("fewshot.json", "prefs.json", "memory.json"):
     _copy_into(os.path.join(APP, f), f)
 def _copy_characters(src, dst):
-    """角色文件夹要带上，但**不能带存档 / 缓存 / 本地私有素材**（见 pack_assets）。"""
+    """角色文件夹要带上，但**不能带存档 / 缓存 / 本地私有素材 / 备份文件**（见 pack_assets）。"""
     from pack_assets import copy_characters, load_skip
     copy_characters(src, dst, load_skip(APP))
 
 
 if os.path.isdir(os.path.join(APP, "characters")):
     _copy_characters(os.path.join(APP, "characters"), os.path.join(OUTDIR, "characters"))
+
+# ---------- 5b. 脱敏 + 密钥扫描（2026-12-01：key 被打包进去过） ----------
+from pack_assets import sanitize_tree, scan_tree, scan_zip  # noqa: E402
+
+touched = sanitize_tree(OUTDIR)
+if touched:
+    print("  已脱敏：%s" % ", ".join(touched[:12]))
+else:
+    print("  脱敏：没有需要清空的密钥字段")
+
+left = scan_tree(OUTDIR)
+if left:
+    print("  ✗ 打包目录里仍扫到疑似密钥：")
+    for rel, kind in left[:20]:
+        print("    %s  [%s]" % (rel, kind))
+    print("  已中止打包（请先清掉这些文件里的 key）")
+    sys.exit(1)
+
 # 空配置模板（不含密钥）
 cfg = os.path.join(OUTDIR, "config.example.json")
 if not os.path.exists(cfg):
@@ -134,13 +155,17 @@ size_dir = sum(os.path.getsize(os.path.join(dp, f))
                for dp, _d, fs in os.walk(OUTDIR) for f in fs)
 print("  目录 %.1f MB" % (size_dir / 1024 / 1024))
 
-# ---------- 6. 打 zip（不含 config.json，避免带出 key） ----------
+# ---------- 6. 打 zip（不含 config.json / 备份文件，避免带出 key） ----------
+from pack_assets import _is_backup  # noqa: E402
+
 if os.path.exists(ZIP):
     os.remove(ZIP)
 with zipfile.ZipFile(ZIP, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as z:
     for dp, _d, fs in os.walk(OUTDIR):
         for f in fs:
             if f == "config.json":
+                continue
+            if _is_backup(f):
                 continue
             if "/sessions/" in os.path.join(dp, f).replace("\\", "/") + "/":
                 continue
@@ -149,11 +174,29 @@ with zipfile.ZipFile(ZIP, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as z:
             z.write(full, rel)
 print("  zip %.1f MB → %s" % (os.path.getsize(ZIP) / 1024 / 1024, ZIP))
 
-# ---------- 7. 本地运行：把 key 配置放到运行目录（不进 zip） ----------
+# zip 打完再扫一遍（防漏：比如某个 json 藏在别的目录里）
+zleft = scan_zip(ZIP)
+if zleft:
+    print("  ✗ zip 里扫到疑似密钥，已删除该 zip：")
+    for rel, kind in zleft[:20]:
+        print("    %s  [%s]" % (rel, kind))
+    os.remove(ZIP)
+    sys.exit(1)
+
+# ---------- 7. 本地运行：放一份**脱敏**配置到运行目录（不进 zip） ----------
 cfg_src = os.path.join(APP, "config.json")
 if os.path.exists(cfg_src):
-    shutil.copy2(cfg_src, os.path.join(OUTDIR, "config.json"))
-    print("  已把 config.json 复制到运行目录（仅在本地，zip 里没有）")
+    try:
+        import json as _json
+        with open(cfg_src, encoding="utf-8-sig") as f:
+            _cfg = _json.load(f)
+        from pack_assets import _blank_secrets
+        _blank_secrets(_cfg)
+        with open(os.path.join(OUTDIR, "config.json"), "w", encoding="utf-8") as f:
+            _json.dump(_cfg, f, ensure_ascii=False, indent=1)
+        print("  运行目录的 config.json 已脱敏（key 为空；本地跑请用环境变量 WA2_API_KEY）")
+    except Exception as e:
+        print("  配置脱敏失败（未复制 config.json）：%s" % e)
 
 # ---------- 8. 清理 ----------
 for d in ("build", "dist"):
