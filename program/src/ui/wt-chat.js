@@ -36,8 +36,15 @@
   }
 
   /* 渲染一条后端回复：更新历史/立绘/BGM/语音，返回「语音播完」的 Promise。
-     自动续说也走这里（先 generateContinue 预生成，再 renderQueued 显示）。 */
-  async function applyServerReply(d) {
+     自动续说也走这里（先 generateContinue 预生成，再 renderQueued 显示）。
+     opt（可选，只有剧情重演用）：
+       replay: true  —— 不写 history、不自动存档、不推进 turnCount（回放已发生过的句子）
+       mute:   true  —— 不出语音（快进）
+       instant:true  —— 文字立刻出完、不等阅读时间（快进） */
+  async function applyServerReply(d, opt) {
+    const _rpl = !!(opt && opt.replay);
+    const _mute = !!(_rpl && opt.mute);
+    const _instant = !!(_rpl && opt.instant);
     if (d && d.usage) { try { (WA2.cost && WA2.cost.render ? WA2.cost.render : window.renderCost)(d.usage); } catch (e) {} }
     if (d && d.error) { $("msgText").textContent = "[错误] " + d.error; return false; }
 
@@ -86,8 +93,9 @@
     if (_isNarr) { window.__lastThinking = ""; window.__lastAction = ""; }
     /* 当前是不是成人场面（后端判定）：写在 body 上，回想重放旧句时要读它（不新增全局） */
     /* 场面标记要有粘性：单句没带标记不该立刻退回普通参考
-       （否则同一场戏里时好时坏，回想重播反而对）。连续 3 句都没有才回落。 */
-    try {
+       （否则同一场戏里时好时坏，回想重播反而对）。连续 3 句都没有才回落。
+       重演时由 wt-replay 按存档里这一句自己的标记直接设，不走这套迟滞。 */
+    if (!_rpl) try {
       if (d.hscene === undefined || d.hscene === null) {
         /* 队列/导演的条目不带这个字段：保持当前场面不变，也不要加连击 */
       } else if (d.hscene) {
@@ -99,8 +107,13 @@
       }
     } catch (e) {}
     renderThinking();
-      history.push({ role: "assistant", content: reply });
-      window.__history = history;
+      /* 重演只显示、不写历史（历史是「已经发生过的」，回看不能改它） */
+      var _he = null;
+      if (!_rpl) {
+        history.push({ role: "assistant", content: reply });
+        window.__history = history;
+        _he = history[history.length - 1];
+      }
       // 对话框显示中文（有译文用译文），历史记录也显示中文
       /* 和原版一致：角色台词 = 「…」（名字在名字牌上）；旁白 = 没有名字、也没有「」 */
       var _lineText = (replyZh || reply).trim();
@@ -126,26 +139,28 @@
          「实时正常、回想里胡言乱语」的原因。旁白 / 玩家没有日语，存空。 */
       var _jaForHist = _isNarr ? "" : String(window.__speakJa || "").trim();
       /* 中日对照：content 保留语言模型原句（含 action/emotion 未过滤），zh 存翻译模型原样输出 */
-      history[history.length - 1].zh = replyZh;
-      history[history.length - 1].emo = window.__lastEmo || "";   /* 重播要按当时的情绪算缓存 key */
-      if (_jaForHist) history[history.length - 1].ja = _jaForHist;
       /* 这一句当时是不是成人场面：回想重放要用同一套参考音频，
          否则会出现「实时平常语气、回想才是 H 语气」 */
       var _hsLine = !!(d && d.hscene);
-      if (_hsLine) history[history.length - 1].hscene = true;
-      /* 说话人：队列条目带的是真实说话人；单角色路径用当前角色名。
-         写进历史，读档/回想才不会把别人的台词标成当前角色。 */
-      if (_isNarr) {
-        history[history.length - 1].narr = true;     /* 旁白：回想里不写名字、不加「」 */
-      } else {
-        var _spkName = _speaker || _ownName || (typeof CHAR_NAME !== "undefined" ? String(CHAR_NAME) : "");
-        if (_spkName) history[history.length - 1].speaker = _spkName;
-        if (_cid) history[history.length - 1].cid = _cid;   /* 换角色 / 改名后重播还找得对人 */
+      if (_he) {
+        _he.zh = replyZh;
+        _he.emo = window.__lastEmo || "";   /* 重播要按当时的情绪算缓存 key */
+        if (_jaForHist) _he.ja = _jaForHist;
+        if (_hsLine) _he.hscene = true;
+        /* 说话人：队列条目带的是真实说话人；单角色路径用当前角色名。
+           写进历史，读档/回想才不会把别人的台词标成当前角色。 */
+        if (_isNarr) {
+          _he.narr = true;     /* 旁白：回想里不写名字、不加「」 */
+        } else {
+          var _spkName = _speaker || _ownName || (typeof CHAR_NAME !== "undefined" ? String(CHAR_NAME) : "");
+          if (_spkName) _he.speaker = _spkName;
+          if (_cid) _he.cid = _cid;   /* 换角色 / 改名后重播还找得对人 */
+        }
+        addHistory("assistant", shown, reply, window.__lastEmo || "", _speaker, _isNarr, _cid,
+                   _jaForHist, _hsLine, history.length - 1);
+        // 先合成语音；语音没准备好就先不出文字，等语音出来一起出
+        try { if (WA2.backlog && WA2.backlog.setVoiceOnLast) WA2.backlog.setVoiceOnLast(window.__lastVoiceReq); } catch (e) {}
       }
-      addHistory("assistant", shown, reply, window.__lastEmo || "", _speaker, _isNarr, _cid,
-                 _jaForHist, _hsLine);
-      // 先合成语音；语音没准备好就先不出文字，等语音出来一起出
-      try { if (WA2.backlog && WA2.backlog.setVoiceOnLast) WA2.backlog.setVoiceOnLast(window.__lastVoiceReq); } catch (e) {}
       const mood = (window.__lastEmo || detectMood(shown));
       /* 文字、立绘、背景在**语音开始播放**那一刻一起出（不能等播完） */
       let _rendered = false;
@@ -231,6 +246,25 @@
             }
           } catch (e) {}
           showReply(shown);
+          /* 快进：文字立刻整句出完（还要翻完这一句的所有页） */
+          if (_instant) {
+            try {
+              stopReveal();
+              while (WA2.text && WA2.text.nextPage && WA2.text.nextPage()) stopReveal();
+            } catch (e) {}
+          }
+          /* 这一句的画面状态跟着存档走（重演时按它换景/换装/换 BGM）：
+             bg = 实际落到背景层的那张，outfit = 这套立绘，bgm = 当前曲目。
+             重演自己不再记录。旧存档没有这几项，重演时沿用上一句的状态。 */
+          if (_he && !_rpl) {
+            try {
+              _he.bg = (document.body.dataset.bg || "");
+              _he.outfit = (WA2.state && WA2.state.outfit) || "";
+              _he.bgm = (WA2.audio && WA2.audio.current) || "";
+              /* 这一句当时是不是特殊场面（0/1，显式存：迟滞那套是 ±3 句，回放要精确） */
+              _he.hs = (document.body.dataset.hscene === "1") ? 1 : 0;
+            } catch (e) {}
+          }
         } catch (e) {}
       };
       /* 自动续写里，旁白和「你的台词」是没有语音的：
@@ -260,12 +294,17 @@
         if (window.__playerName && _speaker === window.__playerName) _canVoice = false;
         if (_who && window.__voiceMap && window.__voiceMap[_who] === false) _canVoice = false;
       } catch (e) {}
-      const voiceDone = _canVoice
+      const voiceDone = (_rpl && _mute)
+        ? Promise.resolve().then(function () {
+            renderNow();      /* 快进：不出声，文字立刻出（renderNow 里已整句出完） */
+          })
+        : _canVoice
         ? speakReply(reply, renderNow, _who).then(function () {
             renderNow();      /* 没有语音 / 播失败时兜底：文字照样要出 */
           })
         : Promise.resolve().then(function () {
             renderNow();      /* 旁白 / 你的台词：先显示 */
+            if (_instant) return;   /* 快进：不等阅读时间 */
             return new Promise(function (res) { setTimeout(res, _readMs); });  /* 再留阅读时间 */
           });
       // 立绘表情随情绪变，服装与场景只在模型明确标记时切换
@@ -273,18 +312,25 @@
       // 注意要喂**中文**那侧：detectMood 的规则全是中文词，喂日语原文永远判成 calm。
       // 同时把模型给的 <emotion> 一起传进去 —— BGM 优先信它
       // （毒舌是她日常嘴硬、算 calm；只有「沉重」才切冰之刃）。
-      accumulateMood(replyZh || shown, window.__lastEmo || "");
-      sessionSave();          // 自动存档
-      turnCount++;
+      if (!_rpl) {
+        accumulateMood(replyZh || shown, window.__lastEmo || "");
+        sessionSave();          // 自动存档
+        turnCount++;
+      } else if (d && d.bgm) {
+        /* 重演：用存档里这一句当时的曲目（旧存档没有就沿用当前曲目） */
+        try { setBgm(d.bgm, 600); } catch (e) {}
+      }
 
       /* 等这句语音真的播完，再告诉自动模式 —— 否则会抢下一句 */
       try { await voiceDone; } catch (e) {}
-      try { if (WA2.auto && WA2.auto.lineDone) WA2.auto.lineDone(); } catch (e) {}
+      if (!_rpl) try { if (WA2.auto && WA2.auto.lineDone) WA2.auto.lineDone(); } catch (e) {}
     return true;
   }
 
   async function send() {
     if (window.__charSwitching) return;      // 切角色过渡中：先别发，等新角色就位
+    /* 剧情重演中：输入栏本来就被藏起来了，这里再兜一层，防止快捷键/脚本发消息 */
+    try { if (WA2.replay && WA2.replay.isActive && WA2.replay.isActive()) return; } catch (e) {}
     /* 新消息先打断重播：回想里正在播的那句要停，状态机也清掉 */
     if (WA2.perf) {
       WA2.perf.interrupt("REPLAYING");
@@ -296,9 +342,9 @@
     if (typing || !text) return;
     inp.value = "";
     if (WA2.auto && WA2.auto.isOn && WA2.auto.isOn()) WA2.auto.stop();   /* 玩家自己发话就退出自动 */
-    addHistory("user", text);
     history.push({ role: "user", content: text });
     window.__history = history;      // 用户消息也要同步到全局，否则存档规则读到的是旧长度
+    addHistory("user", text, "", "", "", false, "", "", false, history.length - 1);
     // 等待提示也用字模渲染，避免冒出系统字体
     if (window.gdiRenderMsg) {
       stopReveal();
@@ -407,6 +453,21 @@
     return true;
   }
 
+  /* 剧情重演退出：把「最新一句」的那几个演出量放回去。
+     这些全局量归本模块写，wt-replay 只把快照传进来，不直接碰 window.__xxx
+     （前端拆分告警按「谁写谁管」算，别处再写会多出同名全局）。 */
+  function restorePendingState(s) {
+    if (!s) return false;
+    window.__lastEmo = s.emo || "";
+    window.__speakJa = s.speakJa || "";
+    window.__nextScene = s.nextScene || "";
+    window.__nextOutfit = s.nextOutfit || "";
+    window.__lastAction = s.lastAction || "";
+    window.__lastThinking = s.lastThinking || "";
+    try { if (WA2.voice && WA2.voice.setEmotion) WA2.voice.setEmotion(window.__lastEmo); } catch (e) {}
+    return true;
+  }
+
   /* 自动续说：只请求、不渲染（预生成用） */
   /* 场面标记（当前是不是特殊场面）：读档 / 新游戏 / 每句回复都从这里改 */
   function setSceneFlag(isSpecial) {
@@ -464,6 +525,9 @@
   WA2.chat = { send: send, resetPending: resetPending, generateContinue: generateContinue,
               setSceneFlag: setSceneFlag,
               renderQueued: renderQueued,
+              /* 剧情重演专用：把一条「像后端回复」的数据照常演出来（不写历史/不存档） */
+              renderLine: function (d, opt) { return applyServerReply(d, opt); },
+              restorePendingState: restorePendingState,
               isBusy: function () { return !!typing; } };
   WA2.register("chat", WA2.chat);
   window.send = send;

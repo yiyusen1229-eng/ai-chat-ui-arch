@@ -1,0 +1,486 @@
+/* wt-replay.js —— 存档内剧情重演（galgame 式回放）
+ *
+ * 用户需求（2026-12-02）：
+ *   · 在一个存档内回到之前的一个点，从那里开始**重演已经发生过的剧情**；
+ *   · 点一下放一句（不是实时调模型），自动播放 = 自动往下翻，快进 = 快速翻；
+ *   · 每一句都按存档里记的 CG / 服装 / 表情 / BGM 还原；
+ *   · 语音模型一直工作，直到把「当前点 → 存档末尾」的语音都合成完。
+ *
+ * 语义（用户选定）：**纯回看**。只显示，不写 history、不自动存档；
+ * 退出（Esc / 右键 / 再点 ▶ 重演入口）就回到原来的最新进度。
+ * 入口：回想面板每行的「▶ 重演」（wt-backlog.js 生成）。
+ *
+ * 依赖：WA2.chat.renderLine（wt-chat 的 applyServerReply，带 replay 选项）、
+ *       全局 setBg / setBgm / setSpriteByScene / showReply / stopReveal。
+ * 挂载：WA2.replay
+ */
+(function () {
+  var WA2 = window.WA2 = window.WA2 || {};
+  var $ = (WA2.util && WA2.util.$) || function (id) { return document.getElementById(id); };
+
+  /* 节奏参数：测试里可以改小（不要写死在调用处） */
+  var C = {
+    gapMs: 900,        /* 自动播放：一句结束后的停顿 */
+    ffMs: 70,          /* 快进：每句停留 */
+    readCharMs: 500,   /* 没语音的句子：每个字的阅读时间（和 wt-play 同一口径） */
+    readMinMs: 2000,
+    readMaxMs: 30000,
+    prefetch: true     /* 语音预热：按顺序把后面的句子合成进服务端缓存 */
+  };
+
+  var state = {
+    active: false,
+    idx: -1,            /* 当前显示到 history 的第几条 */
+    auto: false,
+    ff: false,
+    timer: null,        /* 自动 / 快进的下一拍 */
+    pending: null,      /* 当前这句「演完」的 Promise */
+    pendingDone: true,
+    prefetching: false,
+    buildId: 0,
+    prefetched: {}
+  };
+  var snap = null;
+
+  function lines() {
+    var l = window.__history;
+    if (l && l.length !== undefined) return l;
+    try { if (typeof history !== "undefined" && history) return history; } catch (e) {}
+    return [];
+  }
+
+  function toast(msg, ms) {
+    try { if (window.__toast) window.__toast(msg, ms || 2200); } catch (e) {}
+  }
+
+  function isTyping() {
+    try { return (typeof typing !== "undefined") ? !!typing : false; } catch (e) { return false; }
+  }
+
+  function cleanText(s) {
+    return String(s || "").replace(/^[「『]|[」』]$/g, "").trim();
+  }
+
+  function hasKana(s) {
+    try { return !!(WA2.util && WA2.util.hasKana && WA2.util.hasKana(s)); } catch (e) { return false; }
+  }
+
+  /* 这一句的日语原文（能配音才返回）：旧存档里 content 可能是中文，不能当日语念 */
+  function jaOf(m) {
+    var ja = cleanText(m && m.ja);
+    if (!ja && hasKana(cleanText(m && m.content))) ja = cleanText(m.content);
+    return (ja && hasKana(ja)) ? ja : "";
+  }
+
+  /* ---------- 快照 / 还原（只碰画面，不碰 history） ---------- */
+  function snapshot() {
+    var box = $("msgText"), plate = $("namePlate");
+    snap = {
+      msgHTML: box ? box.innerHTML : "",
+      msgClass: box ? box.className : "",
+      plateHTML: plate ? plate.innerHTML : "",
+      plateVis: plate ? plate.style.visibility : "",
+      bg: (document.body.dataset && document.body.dataset.bg) || "",
+      hscene: (document.body.dataset && document.body.dataset.hscene) || "0",
+      outfit: (WA2.state && WA2.state.outfit) || "",
+      items: ((WA2.state && WA2.state.items) || []).slice(),
+      collar: !!(WA2.state && WA2.state.collar),
+      bgm: (WA2.audio && WA2.audio.current) || "",
+      emo: window.__lastEmo || "",
+      speakJa: window.__speakJa || "",
+      nextScene: window.__nextScene || "",
+      nextOutfit: window.__nextOutfit || "",
+      lastAction: window.__lastAction || "",
+      lastThinking: window.__lastThinking || ""
+    };
+  }
+
+  function restore() {
+    var s = snap;
+    snap = null;
+    if (!s) return;
+    try { if (WA2.text && WA2.text.stopReveal) WA2.text.stopReveal(); else if (window.stopReveal) window.stopReveal(); } catch (e) {}
+    try {
+      var box = $("msgText");
+      if (box) { box.innerHTML = s.msgHTML; box.className = s.msgClass; }
+      var plate = $("namePlate");
+      if (plate) { plate.innerHTML = s.plateHTML; plate.style.visibility = s.plateVis; }
+    } catch (e) {}
+    try { document.body.dataset.bg = s.bg; } catch (e) {}
+    try { if (s.bg && window.setBg) window.setBg(s.bg); } catch (e) {}
+    try { document.body.dataset.hscene = s.hscene; } catch (e) {}
+    try {
+      if (WA2.state) {
+        WA2.state.outfit = s.outfit;
+        WA2.state.items = (s.items || []).slice();
+        WA2.state.collar = s.collar;
+      }
+    } catch (e) {}
+    try {
+      if (window.setSpriteByScene) {
+        window.setSpriteByScene(s.bg || "classroom", (s.hscene === "1") ? "H" : (s.emo || "calm"), true, s.outfit);
+      }
+    } catch (e) {}
+    try { if (s.bgm && window.setBgm) window.setBgm(s.bgm, 600); } catch (e) {}
+    /* 全局量也回到「最新一句」的状态，否则退出后第一次存档 / 下一轮请求会带着回放的残留。
+       写归 wt-chat（这些 window.__xxx 的归属在那边），这里只传快照。 */
+    try {
+      if (WA2.chat && WA2.chat.restorePendingState) WA2.chat.restorePendingState(s);
+    } catch (e) {}
+  }
+
+  /* ---------- 把一条历史消息变成「像后端回复」的数据 ---------- */
+  function toD(m) {
+    var ja = jaOf(m);
+    return {
+      reply: ja,
+      reply_zh: String(m.zh || m.content || "").trim(),
+      ja: ja,
+      emotion: String(m.emo || "").trim(),
+      speaker: m.narr ? "" : String(m.speaker || ""),
+      cid: m.narr ? "" : String(m.cid || ""),
+      line_type: m.narr ? "narr" : "her",
+      bg: String(m.bg || ""),
+      outfit: String(m.outfit || ""),
+      bgm: String(m.bgm || "")
+    };
+  }
+
+  /* 这一句该不该按「特殊场面」念：新存档逐句存了 hs(0/1)，旧存档只有 hscene=true 的标记 */
+  function applyHsceneFlag(m) {
+    try {
+      if (m && m.hs === 0) document.body.dataset.hscene = "0";
+      else if (m && (m.hs === 1 || m.hscene)) document.body.dataset.hscene = "1";
+      /* 都没有：沿用上一句的状态（旧存档无法知道场面何时结束，只能这样） */
+    } catch (e) {}
+  }
+
+  function showPlayerLine(m, instant) {
+    var text = String(m.content || "").trim();
+    try {
+      var plate = $("namePlate");
+      if (plate) { plate.textContent = ""; plate.style.visibility = "hidden"; }
+      var txt = "你：" + text;
+      if (window.showReply) window.showReply(txt);
+      else if ($("msgText")) $("msgText").textContent = txt;
+      if (instant) {
+        var stop = (WA2.text && WA2.text.stopReveal) || window.stopReveal;
+        if (stop) stop();
+        while (WA2.text && WA2.text.nextPage && WA2.text.nextPage()) { if (stop) stop(); }
+      }
+    } catch (e) {}
+    return Promise.resolve(true);
+  }
+
+  function renderHistoryLine(m, opt) {
+    var chat = WA2.chat || {};
+    if (!chat.renderLine) return Promise.resolve(false);
+    applyHsceneFlag(m);
+    var p = chat.renderLine(toD(m), {
+      replay: true,
+      mute: !!(opt && opt.mute),
+      instant: !!(opt && opt.instant)
+    });
+    return Promise.resolve(p);
+  }
+
+  /* ---------- 阅读时间 / 打字完成 ---------- */
+  function waitRead(text) {
+    var n = String(text || "").length;
+    var ms = Math.min(C.readMaxMs, Math.max(C.readMinMs, Math.round(n * C.readCharMs)));
+    return new Promise(function (res) {
+      clearTimer();
+      state.timer = setTimeout(function () { state.timer = null; res(true); }, ms);
+    });
+  }
+
+  function waitTyping() {
+    return new Promise(function (res) {
+      var tries = 0;
+      var t = setInterval(function () {
+        if (!isTyping() || ++tries > 120) { clearInterval(t); res(true); }
+      }, 50);
+    });
+  }
+
+  /* 自动播放时把这一句剩下的页也翻完 */
+  function turnPages() {
+    return new Promise(function (res) {
+      var guard = 0;
+      (function loop() {
+        var more = false;
+        try { more = !!(WA2.text && WA2.text.nextPage && WA2.text.nextPage()); } catch (e) { more = false; }
+        if (!more || ++guard > 20) return res(true);
+        waitTyping().then(loop);
+      })();
+    });
+  }
+
+  function clearTimer() {
+    if (state.timer) { clearTimeout(state.timer); state.timer = null; }
+  }
+
+  /* ---------- 一跳 / 一句 ---------- */
+  function finish() {
+    if (!state.active) return;
+    toast("重演结束", 1600);
+    stop();
+  }
+
+  function schedule(ms) {
+    clearTimer();
+    if (!state.active) return;
+    state.timer = setTimeout(function () {
+      state.timer = null;
+      if (!state.active) return;
+      step(state.ff ? { instant: true, mute: true } : { instant: false, mute: false });
+    }, (ms === undefined) ? C.gapMs : ms);
+  }
+
+  function step(opt) {
+    if (!state.active) return false;
+    var list = lines();
+    var i = state.idx + 1;
+    if (i >= list.length) { finish(); return false; }
+    state.idx = i;
+    var m = list[i] || {};
+    var p;
+    if (m.role === "user") p = showPlayerLine(m, opt && opt.instant);
+    else if (m.role === "assistant") p = renderHistoryLine(m, opt);
+    else p = Promise.resolve(false);
+    state.pending = p;
+    state.pendingDone = false;
+    Promise.resolve(p).then(function () {
+      state.pendingDone = true;
+      if (!state.active || state.idx !== i) return;
+      if (state.ff) { schedule(C.ffMs); return; }
+      if (state.auto) {
+        waitTyping().then(function () {
+          if (!state.active || state.ff || !state.auto) return;
+          turnPages().then(function () {
+            if (state.active && state.auto && !state.ff) schedule(C.gapMs);
+          });
+        });
+      }
+    });
+    return true;
+  }
+
+  /* 点画面 / 空格：先结束打字，再翻页，最后才下一句（galgame 手感） */
+  function advance() {
+    if (!state.active) return false;
+    if (state.ff) { setFF(false); return true; }
+    if (state.auto) { setAuto(false); return true; }
+    if (isTyping()) {
+      try { (WA2.text && WA2.text.stopReveal) ? WA2.text.stopReveal() : window.stopReveal(); } catch (e) {}
+      return true;
+    }
+    var paged = false;
+    try { paged = !!(WA2.text && WA2.text.nextPage && WA2.text.nextPage()); } catch (e) {}
+    if (paged) return true;
+    try { if (WA2.voice && WA2.voice.stopSpeak) WA2.voice.stopSpeak(); } catch (e) {}
+    return step({ instant: false, mute: false });
+  }
+
+  /* ---------- 自动 / 快进 ---------- */
+  function paint() {
+    try {
+      var play = document.querySelector('#toolbar .tb[data-act="play"]');
+      var ff = document.querySelector('#toolbar .tb[data-act="ff"]');
+      if (play) play.classList.toggle("is-on", !!state.auto);
+      if (ff) ff.classList.toggle("is-on", !!state.ff);
+      document.body.classList.toggle("autoOn", !!state.auto);
+      document.body.classList.toggle("ffOn", !!state.ff);
+    } catch (e) {}
+  }
+
+  function setAuto(on) {
+    if (!state.active) return false;
+    if (on && state.ff) setFF(false);
+    state.auto = !!on;
+    clearTimer();
+    paint();
+    if (state.auto) {
+      if (state.pendingDone) schedule(C.gapMs);
+      else Promise.resolve(state.pending).then(function () {
+        if (state.active && state.auto && !state.ff) schedule(C.gapMs);
+      });
+    }
+    return state.auto;
+  }
+
+  function setFF(on) {
+    if (!state.active) return false;
+    if (on && state.auto) { state.auto = false; }
+    state.ff = !!on;
+    clearTimer();
+    paint();
+    if (state.ff) {
+      /* 快进：当前这句的语音先掐掉，然后立即连翻 */
+      try { if (WA2.voice && WA2.voice.stopSpeak) WA2.voice.stopSpeak(); } catch (e) {}
+      try { if (WA2.text && WA2.text.stopReveal) WA2.text.stopReveal(); } catch (e) {}
+      schedule(C.ffMs);
+    }
+    return state.ff;
+  }
+
+  /* ---------- 语音预热：按顺序把后面的句子合成进服务端缓存 ---------- */
+  function voiceUrl(m, ja, hs) {
+    var emo = String(m.emo || "").trim();
+    if (!emo) { try { emo = window.emoOf ? String(window.emoOf(ja) || "") : ""; } catch (e) { emo = ""; } }
+    var q = "text=" + encodeURIComponent(ja) + "&lang=ja" +
+            "&emotion=" + encodeURIComponent(emo || "calm") +
+            "&hscene=" + (hs ? "1" : "0") +
+            "&speak_ja=" + encodeURIComponent(ja);
+    var who = String(m.cid || m.speaker || "");
+    if (who) q += "&char=" + encodeURIComponent(who);
+    return "/api/tts?" + q;
+  }
+
+  function prefetchStart(from) {
+    if (!C.prefetch) return;
+    state.prefetched = {};
+    state.prefetching = true;
+    state.buildId++;
+    var bid = state.buildId;
+    var startHs = (document.body.dataset && document.body.dataset.hscene === "1") ? 1 : 0;
+    (function walk(i, hs) {
+      if (!state.prefetching || !state.active || bid !== state.buildId) return;
+      var list = lines();
+      if (i >= list.length) { state.prefetching = false; return; }
+      var m = list[i] || {};
+      /* 场面标记按顺序推进（新存档逐句有 hs；旧存档只认 hscene=true） */
+      if (m.hs === 0) hs = 0;
+      else if (m.hs === 1 || m.hscene) hs = 1;
+      var ja = (m.role === "assistant") ? jaOf(m) : "";
+      if (!ja || state.prefetched[i]) { setTimeout(function () { walk(i + 1, hs); }, 0); return; }
+      state.prefetched[i] = 1;
+      var f = window.fetch || (typeof fetch !== "undefined" ? fetch : null);
+      if (!f) { state.prefetching = false; return; }
+      var url;
+      try { url = voiceUrl(m, ja, hs); } catch (e) { url = ""; }
+      var done = function () { setTimeout(function () { walk(i + 1, hs); }, 0); };
+      try {
+        var r = f(url);
+        if (r && r.then) r.then(done, done);
+        else done();
+      } catch (e) { done(); }
+    })(from, startHs);
+  }
+
+  /* ---------- 开始 / 结束 ---------- */
+  function start(fromIdx) {
+    if (state.active) return false;
+    var list = lines();
+    if (!list.length) { toast("还没有可以重演的剧情", 2200); return false; }
+    var busy = false;
+    try { busy = !!(WA2.chat && WA2.chat.isBusy && WA2.chat.isBusy()); } catch (e) {}
+    if (busy) { toast("正在输出，等这一句出来再重演", 2400); return false; }
+    var i = parseInt(fromIdx, 10);
+    if (isNaN(i)) i = 0;
+    i = Math.max(0, Math.min(i, list.length - 1));
+
+    snapshot();
+    state.active = true;
+    state.idx = i - 1;
+    state.auto = false;
+    state.ff = false;
+    state.pending = null;
+    state.pendingDone = true;
+    try { if (WA2.auto && WA2.auto.isOn && WA2.auto.isOn()) WA2.auto.stop(); } catch (e) {}
+    try { WA2.perf && WA2.perf.begin("REPLAYING"); } catch (e) {}
+    try { document.body.classList.add("replayOn"); } catch (e) {}
+    try { if (window.toggleBacklog) window.toggleBacklog(false); } catch (e) {}
+    paint();
+    prefetchStart(i);
+    toast("重演中：点画面下一句 · ▶ 自动 · ff 快进 · Esc 退出", 3200);
+    step({ instant: false, mute: false });
+    return true;
+  }
+
+  function stop() {
+    if (!state.active) return false;
+    state.active = false;
+    state.auto = false;
+    state.ff = false;
+    state.prefetching = false;
+    state.buildId++;
+    clearTimer();
+    state.pending = null;
+    state.pendingDone = true;
+    try { if (WA2.voice && WA2.voice.stopSpeak) WA2.voice.stopSpeak(); } catch (e) {}
+    try { document.body.classList.remove("replayOn"); document.body.classList.remove("ffOn"); } catch (e) {}
+    paint();
+    try { WA2.perf && WA2.perf.end("REPLAYING"); } catch (e) {}
+    restore();
+    return true;
+  }
+
+  /* ---------- 事件：只在重演中接管（capture，早于 wt-nav / wt-auto） ---------- */
+  function onDocClick(e) {
+    if (!state.active) return;
+    var t = e.target;
+    var tb = (t && t.closest) ? t.closest("#toolbar .tb") : null;
+    if (tb) {
+      var a = tb.dataset ? tb.dataset.act : "";
+      if (a === "play") { e.preventDefault(); e.stopImmediatePropagation(); setAuto(!state.auto); return; }
+      if (a === "ff") { e.preventDefault(); e.stopImmediatePropagation(); setFF(!state.ff); return; }
+      if (a === "rew") {
+        e.preventDefault(); e.stopImmediatePropagation();
+        stop();
+        try { if (window.toggleBacklog) window.toggleBacklog(true); } catch (err) {}
+        return;
+      }
+      if (a === "close") { e.preventDefault(); e.stopImmediatePropagation(); stop(); return; }
+      return;   /* 其它工具栏按钮照常 */
+    }
+    if (t && t.closest && (t.closest("#inputBar") || t.closest("#menuBar") || t.closest(".choiceWrap"))) return;
+    var gs = document.getElementById("gameScreen");
+    if (gs && t && gs.contains(t)) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      advance();
+    }
+  }
+
+  function onDocKey(e) {
+    if (!state.active) return;
+    if (e.key === "Escape") { e.preventDefault(); e.stopImmediatePropagation(); stop(); return; }
+    if (e.key === " " || e.key === "Enter") { e.preventDefault(); e.stopImmediatePropagation(); advance(); }
+  }
+
+  function onDocCtx(e) {
+    if (!state.active) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    stop();
+  }
+
+  try {
+    document.addEventListener("click", onDocClick, true);
+    document.addEventListener("keydown", onDocKey, true);
+    document.addEventListener("contextmenu", onDocCtx, true);
+  } catch (e) {}
+
+  var api = {
+    start: start,
+    stop: stop,
+    advance: advance,
+    next: advance,
+    setAuto: setAuto,
+    toggleAuto: function () { return setAuto(!state.auto); },
+    setFF: setFF,
+    toggleFF: function () { return setFF(!state.ff); },
+    isActive: function () { return state.active; },
+    index: function () { return state.idx; },
+    count: function () { return lines().length; },
+    state: function () {
+      return { active: state.active, index: state.idx, count: lines().length,
+               auto: state.auto, ff: state.ff };
+    },
+    config: C
+  };
+  WA2.replay = api;
+  if (WA2.register) WA2.register("replay", api);
+  window.__replay = api;
+})();

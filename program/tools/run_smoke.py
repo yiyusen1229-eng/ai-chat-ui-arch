@@ -1,4 +1,4 @@
-﻿# -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 """一键跑自测（#11 测试三类化）。
 
     python tools/run_smoke.py               # 全部（含在线冒烟）
@@ -131,10 +131,11 @@ STEPS = [
     ("核心", "交叉淡化 31 项", "node", ["tools/test_fade.js"], 120),
     ("核心", "演出配置前端 16 项", "node", ["tools/test_perfcfg.js"], 120),
     ("核心", "热重载轮询前端 18 项", "node", ["tools/test_hotreload.js"], 120),
+    ("核心", "剧情重演前端 47 项", "node", ["tools/test_replay.js"], 120),
     ("边界", "长会话 / 缓存满 / 素材缺失", "py", ["tools/test_boundary.py"], 180),
     ("降级", "语音·场景·检索·阶段降级", "py", ["tools/test_degrade.py"], 180),
     ("静态", "后端语法 36 文件", "py", ["tools/test_py_syntax.py"], 120),
-    ("静态", "前端语法 47 文件", "node", ["tools/test_ui_syntax.js"], 120),
+    ("静态", "前端语法 48 文件", "node", ["tools/test_ui_syntax.js"], 120),
     ("静态", "架构映射表", "py", ["tools/arch_map.py", "--check"], 120),
     ("静态", "参数与指标表", "py", ["tools/param_table.py", "--check"], 120),
     ("静态", "像素测量 25 项", "py", ["tools/test_measure_ui.py"], 180),

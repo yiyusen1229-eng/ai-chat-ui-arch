@@ -35,9 +35,12 @@
     } catch (e) { return false; }
   }
 
-  function addHistory(role, text, raw, emo, speaker, narr, cid, ja, hscene) {
+  function addHistory(role, text, raw, emo, speaker, narr, cid, ja, hscene, idx) {
     const d = document.createElement("div");
     d.className = "hline " + (role === "user" ? "me" : "her");
+    /* 这句在 history 里的下标：回想里点「▶ 重演」要从这里开始。
+       没传下标（老调用/动态长句）就不挂重演按钮。 */
+    if (idx !== undefined && idx !== null) d.dataset.idx = idx;
     /* 重播要用**日语原文**：新数据由调用方明确给（队列路径的 raw 是中文字幕）；
        老数据没有 ja，就沿用 raw —— 那时 raw 确实是日语原文。 */
     if (ja) d.dataset.ja = ja;
@@ -84,6 +87,22 @@
     body.appendChild(who);
     body.appendChild(txt);
     d.appendChild(ico); d.appendChild(body);
+    /* 「▶ 重演」：从这一句开始把之后已经发生过的剧情按 galgame 方式放一遍（WA2.replay） */
+    if (d.dataset.idx !== undefined) {
+      const rp = document.createElement("span");
+      rp.className = "rpBtn";
+      rp.title = "从这里重演";
+      rp.textContent = "▶";
+      rp.addEventListener("click", function (e) {
+        e.stopPropagation();
+        const i = parseInt(d.dataset.idx, 10);
+        if (isNaN(i)) return;
+        try {
+          if (WA2.replay && WA2.replay.start && WA2.replay.start(i)) toggleBacklog(false);
+        } catch (err) {}
+      });
+      d.appendChild(rp);
+    }
     /* 悬停高亮 + 点击重播（只有和纱且有日文原句、且语音可用时才挂） */
     if (canReplay) {
       ico.style.cursor = "pointer";
@@ -196,7 +215,7 @@
     const list = $("historyList");
     if (!list) return;
     list.innerHTML = "";
-    (window.__history || history || []).forEach(function (m) {
+    (window.__history || history || []).forEach(function (m, i) {
       if (!m) return;
       const isHer = m.role === "assistant";
       const shown = isHer ? (m.zh || m.content || "") : (m.content || "");
@@ -204,7 +223,7 @@
       addHistory(m.role, shown, isHer ? (m.content || "") : "",
                  isHer ? (m.emo || "") : "", isHer ? (m.speaker || "") : "",
                  isHer ? !!m.narr : false, isHer ? (m.cid || "") : "",
-                 isHer ? (m.ja || "") : "", isHer ? !!m.hscene : false);
+                 isHer ? (m.ja || "") : "", isHer ? !!m.hscene : false, i);
     });
   }
 
