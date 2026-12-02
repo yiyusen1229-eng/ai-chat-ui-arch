@@ -104,5 +104,8 @@ class TextApi:
         self.send_response(200)
         self.send_header("Content-Type", "image/png")
         self.send_header("Content-Length", str(len(data)))
+        # 和磁盘缓存命中那条路一样允许浏览器缓存：同一段文字（比如回想里满屏的「和纱」）
+        # 第二次打开/重扫时直接吃浏览器缓存，不再打回服务端。
+        self.send_header("Cache-Control", "public, max-age=86400")
         self.end_headers()
         self.wfile.write(data)

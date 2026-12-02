@@ -222,6 +222,8 @@
   function rebuildBacklog() {
     const list = $("historyList");
     if (!list) return;
+    /* 行要整批重建：先断掉上一批的懒烘焙观察者，别让它攒着已删节点 */
+    try { if (window.__uiTextReset) window.__uiTextReset(); } catch (e) {}
     list.innerHTML = "";
     (window.__history || history || []).forEach(function (m, i) {
       if (!m) return;

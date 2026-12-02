@@ -30,6 +30,35 @@
     return true;
   }
 
+  /* ---------- 大列表懒烘焙 ----------
+     回想面板一次挂 4500 行（≈1 万个叶子文字节点）。以前打开时会把**所有行**都
+     发一遍 /api/text 烤成图片：实测 5 秒只出 516 张、后端 ~133 请求/秒 → 全量要
+     70~100 秒，所以每次打开都像在「慢慢加载字模」。
+     现在只烤视口内（上下各预取 300px）的，滚动到哪里再烤哪里；
+     同屏重复的文字仍然走浏览器缓存/服务端缓存。老浏览器没有 IntersectionObserver
+     就退回原来的全量行为。 */
+  var lazyIO = null;
+  var lazyBroken = false;
+
+  function ensureLazy() {
+    if (lazyIO || lazyBroken) return lazyIO;
+    if (typeof IntersectionObserver === "undefined") { lazyBroken = true; return null; }
+    lazyIO = new IntersectionObserver(function (entries) {
+      for (var k = 0; k < entries.length; k++) {
+        var en = entries[k];
+        if (!en.isIntersecting) continue;
+        var node = en.target;
+        try { lazyIO.unobserve(node); } catch (e) {}
+        if (node && node.isConnected) convert(node, true);
+      }
+    }, { root: null, rootMargin: "300px 0px", threshold: 0 });
+    return lazyIO;
+  }
+
+  window.__uiTextReset = function () {
+    if (lazyIO) { try { lazyIO.disconnect(); } catch (e) {} lazyIO = null; }
+  };
+
   function makeImg(text, fs, cb, perLine, tight) {
     var url = "/api/text?text=" + encodeURIComponent(text) + "&plain=1&v=" + VER +
               (perLine ? ("&chars_per_line=" + perLine) : "") +
@@ -67,7 +96,7 @@
     }
   }
 
-  function convert(el) {
+  function convert(el, force) {
     if (!el || pending.has(el) || !el.isConnected) return;
     if (el.closest("script,style,noscript")) return;
     var tag = el.tagName;
@@ -91,6 +120,21 @@
     var old = el.querySelector("img[data-uitxt]");
     if (old) {
       if (old.getAttribute("data-uitxt") === text) return;
+    }
+
+    /* 不在视口里就先记着，等滚到了再烤（避免打开回想一次烤 1 万张） */
+    if (!force) {
+      if (lazyBroken) { /* 老环境：照旧全量 */ }
+      else {
+        if (el.dataset.uitxtLazy === "1") return;        // 已经排队等滚动
+        var io = ensureLazy();
+        if (io) {
+          el.dataset.uitxtLazy = "1";
+          try { io.observe(el); return; } catch (e) { delete el.dataset.uitxtLazy; }
+        }
+      }
+    } else if (el.dataset) {
+      delete el.dataset.uitxtLazy;
     }
 
     pending.add(el);
