@@ -476,6 +476,12 @@
     var spacer = el("div", "mbSpacer");
     bar.appendChild(spacer);
 
+    /* 版本号：**帮助菜单的左边**（原来的位置）。内容异步取，先占位，
+       这样它始终排在「帮助」之前，不会跑到右上角窗口按钮那边。 */
+    var mbBuild = el("div", "mbBuild", "");
+    mbBuild.style.display = "none";
+    bar.appendChild(mbBuild);
+
     bar.appendChild(makeMenu("帮助", [
       { label: "导出运行日志（诊断卡死）", action: function () {
           fetch("/api/log/dump", { cache: "no-store" })
@@ -498,18 +504,18 @@
       { label: "关于本程序" }
     ]));
 
-    // 版本号：显示在**左下角**（#__BUILDSTAMP 原本的位置），
-    // 从后端拿本机 version.VERSION（更新后重开即新版本），别再写死。
-    var stampSrc = document.getElementById("__BUILDSTAMP");
+    // 版本号内容：本机 version.VERSION（更新后重开即新版本），填到「帮助」左边的角标
     fetch("/api/version", { cache: "no-store" })
       .then(function (r) { return r.json(); })
       .then(function (d) {
         var v = (d && d.version) || "";
-        if (!v || !stampSrc) return;
+        if (!v) return;
         var txt = "v" + v;
-        stampSrc.textContent = txt;
-        stampSrc.title = "程序版本 " + v;
-        stampSrc.style.display = "block";     /* 页面里默认 display:none，拿到版本再显示 */
+        mbBuild.textContent = txt;
+        mbBuild.title = "程序版本 " + v;
+        mbBuild.style.display = "";
+        var stampSrc = document.getElementById("__BUILDSTAMP");
+        if (stampSrc) stampSrc.textContent = txt;   /* 保持隐藏，只给探针/调试读 */
       })
       .catch(function () {});
 
