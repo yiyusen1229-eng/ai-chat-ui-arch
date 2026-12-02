@@ -22,7 +22,8 @@
   var state = {
     checked: false, newer: false, latest: "", current: "", url: "", error: "",
     auto: false, mode: "", portable: false, hint: "", shouldShow: false,
-    updating: false, percent: 0, message: "", done: false, failed: false
+    updating: false, percent: 0, message: "", done: false, failed: false,
+    notes: "", beforeVersion: ""
   };
   var timer = null;
 
@@ -74,6 +75,7 @@
     state.mode = info.mode || "";
     state.portable = !!info.portable;
     state.hint = info.hint || "";
+    state.notes = info.notes || "";
     state.shouldShow = true;
     var el = ensureChip();
     if (el) {
@@ -116,6 +118,7 @@
   function startUpdate() {
     state.updating = true;
     state.failed = false;
+    state.beforeVersion = state.current || "";
     setText("正在更新… 0%");
     fetch("/api/update/apply", { method: "POST", cache: "no-store" })
       .then(function (r) { return r.json(); })
@@ -140,9 +143,12 @@
         if (p.ok === true) {
           state.updating = false;
           state.done = true;
-          setText("已更新到 " + (p.version || state.latest) + " · 关掉窗口重开生效");
+          var newV = p.version || state.latest;
+          setText("已更新到 " + newV + " · 关掉窗口重开生效");
           var el = chip();
           if (el) { el.classList.add("done"); el.title = "更新完成，请重新启动程序"; }
+          /* 弹窗显示这次安装的更新日志（跨多个版本就一起显示） */
+          showChangelog(state.beforeVersion || state.current, newV);
           return;
         }
         if (p.ok === false) {
@@ -180,6 +186,7 @@
         state.mode = d.mode || "";
         state.portable = !!d.portable;
         state.hint = d.hint || "";
+        state.notes = d.notes || "";
         if (!d.newer) {
           if (force) flash("已是最新版本 " + (d.current || ""));
           return state;
@@ -192,13 +199,85 @@
       .catch(function (e) { state.checked = true; state.error = String(e); return state; });
   }
 
+  /* ---------- 更新完成弹窗：显示本次安装的更新日志（可多份） ---------- */
+  function closeLogModal() {
+    var m = document.getElementById("updLogModal");
+    if (m && m.parentNode) m.parentNode.removeChild(m);
+  }
+
+  function openLogModal(title, text) {
+    closeLogModal();
+    var mask = document.createElement("div");
+    mask.id = "updLogModal";
+    mask.style.cssText = "position:fixed;inset:0;z-index:99998;background:rgba(0,0,0,.62);" +
+      "display:flex;align-items:center;justify-content:center;padding:24px;";
+    var box = document.createElement("div");
+    box.style.cssText = "width:min(760px,92vw);max-height:82vh;display:flex;flex-direction:column;" +
+      "background:#0d2436;border:1px solid rgba(120,200,255,.45);border-radius:8px;" +
+      "box-shadow:0 12px 40px rgba(0,0,0,.6);color:#e8f4ff;" +
+      "font:14px/1.55 'Microsoft YaHei',sans-serif;";
+    var bar = document.createElement("div");
+    bar.style.cssText = "display:flex;align-items:center;gap:12px;padding:12px 16px;" +
+      "border-bottom:1px solid rgba(120,200,255,.25);";
+    var h = document.createElement("div");
+    h.textContent = title;
+    h.style.cssText = "flex:1;font-size:16px;color:#ffd24a;";
+    var btn = document.createElement("button");
+    btn.type = "button";
+    btn.textContent = "关闭";
+    btn.style.cssText = "padding:4px 14px;border-radius:4px;border:1px solid rgba(120,200,255,.5);" +
+      "background:rgba(255,255,255,.08);color:#e8f4ff;cursor:pointer;font:13px 'Microsoft YaHei';";
+    btn.addEventListener("click", closeLogModal);
+    bar.appendChild(h);
+    bar.appendChild(btn);
+    var pre = document.createElement("pre");
+    pre.textContent = text || "（没有找到对应的更新日志）";
+    pre.style.cssText = "margin:0;padding:14px 18px;overflow:auto;flex:1;white-space:pre-wrap;" +
+      "word-break:break-word;font:13px/1.6 'Microsoft YaHei',monospace;color:#d8e8f5;";
+    box.appendChild(bar);
+    box.appendChild(pre);
+    mask.appendChild(box);
+    mask.addEventListener("click", function (e) { if (e.target === mask) closeLogModal(); });
+    document.body.appendChild(mask);
+    var esc = function (e) {
+      if (e.key === "Escape") { closeLogModal(); document.removeEventListener("keydown", esc); }
+    };
+    document.addEventListener("keydown", esc);
+  }
+
+  /* 更新成功后：取 from→to 之间安装的所有更新日志，一次全部显示 */
+  function showChangelog(fromV, toV) {
+    var q = "/api/update/changelog?from=" + encodeURIComponent(fromV || "") +
+            "&to=" + encodeURIComponent(toV || "");
+    fetch(q, { cache: "no-store" })
+      .then(function (r) { return r.json(); })
+      .then(function (d) {
+        var es = (d && d.entries) || [];
+        var parts = [];
+        if (es.length) {
+          es.forEach(function (e) {
+            parts.push("===== " + e.title + "（" + e.date + "） =====\n\n" + String(e.text || "").trim());
+          });
+        } else if (state.notes) {
+          parts.push("版本说明：\n\n" + state.notes);
+        }
+        openLogModal("更新完成：" + (fromV || "?") + " → " + (toV || state.latest || ""),
+                     parts.join("\n\n"));
+      })
+      .catch(function (e) {
+        openLogModal("更新完成：" + (toV || ""),
+                     "读取更新日志失败：" + e + "\n\n关掉窗口重开即可使用新版本。");
+      });
+  }
+
   WA2.update = {
     state: state,
     check: check,
     forceCheck: function () { return check(true); },
     show: show,
     chip: ensureChip,
-    apply: startUpdate
+    apply: startUpdate,
+    showChangelog: showChangelog
   };
   WA2.register("update", WA2.update);
   window.__checkUpdate = check;

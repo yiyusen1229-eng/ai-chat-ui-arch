@@ -18,6 +18,7 @@
 import io
 import json
 import os
+import re
 import time
 import urllib.request
 import webbrowser
@@ -28,6 +29,77 @@ import updater
 
 REMIND_DAYS = 3          # 同一版本「看到过但没点」时隔几天再提醒（改这个 = 改行为）
 SEEN_FILE = "update_seen.json"
+
+
+# ---------------------------------------------------------------- 更新日志
+_LOG_NAME = re.compile(r"^更新日志_(\d{4})-(\d{2})-(\d{2})(?:_(\d{2})-(\d{2})-(\d{2}))?\.md$")
+
+
+def _docs_dir():
+    """仓库里的 other/docs（更新覆盖代码/文档后，这里就是 GitHub 上那一份）。"""
+    here = os.path.dirname(os.path.abspath(__file__))          # program/src
+    cands = [
+        os.path.join(os.path.dirname(os.path.dirname(here)), "other", "docs"),  # 仓库根
+        os.path.join(os.path.dirname(here), "..", "other", "docs"),             # 打包版兜底
+        os.path.join(datadir.root(), "..", "other", "docs"),
+    ]
+    for d in cands:
+        d = os.path.normpath(d)
+        if os.path.isdir(d):
+            return d
+    return ""
+
+
+def pick_changelogs(docs_dir, from_v, to_v, max_total=400000):
+    """挑出 from_v（不含之前）到 to_v 之间安装的「更新日志_*.md」。
+
+    版本号只有日期（YYYY-MM-DD.N），所以按文件名日期筛：from 的日期 <= 日志日期 <= to 的日期。
+    安装跨了多个版本时，这里会返回多份日志（前端一次全部弹出）。
+    """
+    out = []
+    if not docs_dir or not os.path.isdir(docs_dir):
+        return out
+    fk = _ver.ver_key(from_v) if from_v else (0, 0, 0, 0)
+    tk = _ver.ver_key(to_v) if to_v else (0, 0, 0, 0)
+    fd = tuple(fk[:3])
+    td = tuple(tk[:3])
+    try:
+        names = sorted(os.listdir(docs_dir))
+    except Exception:
+        return out
+    for fn in names:
+        m = _LOG_NAME.match(fn)
+        if not m:
+            continue
+        d = (int(m.group(1)), int(m.group(2)), int(m.group(3)))
+        if fd != (0, 0, 0) and d < fd:
+            continue
+        if td != (0, 0, 0) and d > td:
+            continue
+        p = os.path.join(docs_dir, fn)
+        try:
+            if os.path.getsize(p) > max_total:
+                continue
+            with io.open(p, encoding="utf-8", errors="replace") as f:
+                text = f.read()
+        except Exception:
+            continue
+        title = fn[:-3]
+        for ln in text.splitlines():
+            if ln.startswith("# "):
+                title = ln[2:].strip()
+                break
+        tm = "%s:%s:%s" % (m.group(4) or "00", m.group(5) or "00", m.group(6) or "00")
+        out.append({"file": fn, "date": "%04d-%02d-%02d" % d, "time": tm,
+                    "title": title, "text": text, "size": len(text)})
+    out.sort(key=lambda e: (e["date"], e["time"], e["file"]))
+    total, capped = 0, []
+    for e in out:
+        if total + e["size"] > max_total:
+            break
+        total += e["size"]
+        capped.append(e)
+    return capped
 
 
 # ---------------------------------------------------------------- 提示记录
@@ -160,6 +232,24 @@ class UpdateApi:
 
     def _update_status(self):
         return self._json({"ok": True, "progress": updater.progress()})
+
+    def _version_info(self):
+        """本机版本号：菜单栏角标 / 版本显示用（更新后重开即新版本）。"""
+        return self._json({"ok": True, "version": _ver.VERSION, "repo": _ver.REPO})
+
+    def _update_changelog(self):
+        """更新完成后弹窗用：返回 from→to 之间安装的所有「更新日志」正文。"""
+        from urllib.parse import urlparse, parse_qs
+        try:
+            q = parse_qs(urlparse(self.path).query)
+            from_v = (q.get("from") or [""])[0].strip()
+            to_v = (q.get("to") or [""])[0].strip()
+            docs = _docs_dir()
+            entries = pick_changelogs(docs, from_v, to_v)
+            return self._json({"ok": True, "from": from_v, "to": to_v,
+                               "entries": entries, "docs": docs})
+        except Exception as e:
+            return self._json({"ok": False, "error": str(e), "entries": []})
 
     def _open_url(self):
         """用系统默认浏览器打开（只放行 http/https，避免被当成执行器）。"""

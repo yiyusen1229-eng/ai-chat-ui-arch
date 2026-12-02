@@ -1191,11 +1191,12 @@ def _emo_variants():
 
 def find_alt_cache(text, lang, emo):
     """精确 key 没命中时，换各种情绪标签再算一遍 key，找同一句的已有音频。"""
+    csig, msig = _cache_ctx()
     for e in _emo_variants():
         if e == emo:
             continue
         try:
-            p = _tts_cache_path(text, lang, e)
+            p = _tts_cache_path_ctx(text, lang, e, csig, msig)
         except Exception:
             continue
         if os.path.exists(p):
@@ -1223,12 +1224,13 @@ def probe_cache(text, lang, emo):
             cands += _emo_variants()
         except Exception:
             pass
+        csig, msig = _cache_ctx()
         for e in cands:
             if e in seen:
                 continue
             seen.add(e)
             try:
-                p = _tts_cache_path(text, lang, e)
+                p = _tts_cache_path_ctx(text, lang, e, csig, msig)
             except Exception:
                 continue
             if os.path.exists(p):
@@ -1245,23 +1247,31 @@ def probe_cache(text, lang, emo):
     return b""
 
 
+def _cache_ctx():
+    """一次算出缓存 key 里的「参考音频/权重签名」，批量查 key 时复用（别每个 key 都去 stat/读配置）。"""
+    return _char_voice_sig(), _model_sig()
+
+
+def _tts_cache_path_ctx(text, lang, emo, csig, msig):
+    import hashlib
+    _prm = EMOTION_PARAMS.get(EMOTION_ALIAS.get(emo, emo)) or EMOTION_PARAMS["neutral"]
+    _sig = "%s|%s|%s|%s|%s|%s|%s|%s|%s" % (
+        text, lang, emo, csig, msig, _CACHE_VERSION,
+        _prm.get("temperature"), _prm.get("top_k"), _prm.get("top_p"))
+    h = hashlib.md5(_sig.encode("utf-8")).hexdigest()[:20]
+    return os.path.join(_TTS_CACHE_DIR, h + ".wav")
+
+
 def _tts_cache_path(text, lang, emo):
     """文本+语种+情绪+参考音频版本 唯一决定一段音频。
 
     参考音频版本算进 key：导入了新参考音频，旧的缓存就不再命中（否则换了音色
     还是播昨天那段）。
     """
-    import hashlib
     # 每次现算参考音频目录的签名（两次 stat，很便宜）：刚导入完的那一句也能立刻换新，
     # 不会先命中导入前的旧缓存
-    # 参数也要进 key：否则改了温度/top_k/切分，还是放上一次的旧音频
-    _prm = EMOTION_PARAMS.get(EMOTION_ALIAS.get(emo, emo)) or EMOTION_PARAMS["neutral"]
-    _sig = "%s|%s|%s|%s|%s|%s|%s|%s|%s" % (
-        text, lang, emo, _char_voice_sig(), _model_sig(), _CACHE_VERSION,
-        _prm.get("temperature"), _prm.get("top_k"), _prm.get("top_p"))
-    key = _sig
-    h = hashlib.md5(key.encode("utf-8")).hexdigest()[:20]
-    return os.path.join(_TTS_CACHE_DIR, h + ".wav")
+    csig, msig = _cache_ctx()
+    return _tts_cache_path_ctx(text, lang, emo, csig, msig)
 
 
 # 每个存档重启后保留的最近语音条数（用户 2026-12-02：3 → 10）。
@@ -1279,6 +1289,7 @@ def _recent_keep_paths():
     """
     import json
     keep = set()
+    csig, msig = _cache_ctx()          # 目录里几百个候选 key，签名只算一次
     try:
         import characters
         active = characters.active_dir() or ""
@@ -1335,7 +1346,7 @@ def _recent_keep_paths():
                     pass
                 for _e in _emos:
                     try:
-                        _p = _tts_cache_path(txt, lang, _e)
+                        _p = _tts_cache_path_ctx(txt, lang, _e, csig, msig)
                         # 精确情绪：即使文件还没写也加（调用方可能随后补写）
                         # 其它变体：只保护真实存在的，避免保护集虚胖
                         if _e == emo or os.path.exists(_p):

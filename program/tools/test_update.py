@@ -31,6 +31,7 @@ PROGRAM = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(PROGRAM, "src"))
 
 import updater  # noqa: E402
+import api_update  # noqa: E402
 
 FAILS = []
 
@@ -300,6 +301,22 @@ def _run(tmp):
         updater._frozen = orig_frozen
         sys.executable = orig_exec
         updater.reset_progress()
+
+    print("[更新日志选择] 更新完成后弹窗要显示本次安装的多份更新日志")
+    docs = os.path.join(tmp, "docs")
+    os.makedirs(docs, exist_ok=True)
+    write(os.path.join(docs, "更新日志_2026-11-02.md"), "# 11-02 旧版\n\n旧内容\n")
+    write(os.path.join(docs, "更新日志_2026-11-10_16-20-00.md"), "# 11-10 版\n\n内容 A\n")
+    write(os.path.join(docs, "更新日志_2026-11-22_14-25-00.md"), "# 11-22 版\n\n内容 B\n")
+    write(os.path.join(docs, "开发日志_2026-11-22_15-00-00.md"), "# 开发日志（不算）\n")
+    es = api_update.pick_changelogs(docs, "2026-11-10.1", "2026-11-23.2")
+    check("跨版本安装：选中 11-10 到 11-22 两份日志", len(es) == 2, [e["file"] for e in es])
+    check("按时间从旧到新排序", [e["date"] for e in es] == ["2026-11-10", "2026-11-22"],
+          [e["date"] for e in es])
+    check("旧于 from 的日志不显示", all("11-02" not in e["file"] for e in es))
+    check("没有开发日志混进来", all("开发日志" not in e["file"] for e in es))
+    check("不传 from 时显示到 to 为止的全部日志",
+          len(api_update.pick_changelogs(docs, "", "2026-11-23.2")) == 3)
 
     print()
     if FAILS:

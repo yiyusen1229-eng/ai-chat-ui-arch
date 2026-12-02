@@ -1430,11 +1430,16 @@ class Handler(UpdateApi, ChatApi, WindowApi, CharApi, CharPackApi, MemoryApi,
             return self._json({"ok": True, "app": APP_NAME})
         if self.path == "/api/run/state":
             return self._json(runstate.state())
+        if self.path.startswith("/api/update/changelog"):
+            # 更新完成弹窗：from→to 之间安装的所有更新日志（要排在 /api/update 前）
+            return self._update_changelog()
         if self.path.startswith("/api/update/status"):
             # 一键更新：前端轮询进度（要排在 /api/update 前面）
             return self._update_status()
         if self.path.startswith("/api/update"):
             return self._update_check()
+        if self.path.startswith("/api/version"):
+            return self._version_info()
         if self.path.startswith("/api/open_url"):
             return self._open_url()
         if self.path == "/api/voice/ok":
