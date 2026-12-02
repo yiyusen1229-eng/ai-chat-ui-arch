@@ -30,7 +30,7 @@ SCAN = [
     os.path.join(REPO, "AGENTS.md"),
     os.path.join(REPO, "README.md"),
     os.path.join(DOCS, "不要动.md"),
-    os.path.join(DOCS, "交接速览.md"),
+    os.path.join(DOCS, "交接日志.md"),
     os.path.join(DOCS, "架构", "00_总览.md"),
     os.path.join(DOCS, "架构", "00b_数据流.md"),
 ]
