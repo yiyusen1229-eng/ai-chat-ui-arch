@@ -100,7 +100,7 @@ STEPS = [
     ("核心", "BGM 情绪槽位 32 项", "node", ["tools/test_mood_bgm.js"], 60),
     ("核心", "远程语音端点 14 项", "py", ["tools/test_tts_remote.py"], 60),
     ("静态", "pref 键冲突 12 项", "py", ["tools/test_prefs_keys.py"], 60),
-    ("核心", "语音缓存与重放 38 项", "py", ["tools/test_tts_cache.py"], 60),
+    ("核心", "语音缓存与重放 43 项", "py", ["tools/test_tts_cache.py"], 60),
     ("核心", "参考音频配对与随机 12 项", "py", ["tools/test_ref_texts.py"], 60),
     ("核心", "参考音频音色门 / 静音重试 / 去读点 36 项", "py", ["tools/test_tts_refs.py"], 60),
     ("核心", "情绪标签贯通 69 项", "py", ["tools/test_emotion_wiring.py"], 60),

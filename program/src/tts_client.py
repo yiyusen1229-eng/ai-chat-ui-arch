@@ -1160,6 +1160,91 @@ def last_cache_key():
     return _LAST_CACHE_KEY
 
 
+_CACHE_EMO_VARIANTS = None
+
+
+def _emo_variants():
+    """缓存 key 里可能的情绪标签集合（用来找回「同一句、不同情绪标签」的旧文件）。
+
+    为什么需要：存档里记的 emo 是**当时模型给的标签**（撒娇/哭腔…），而实际合成时
+    api_tts 会按 H 场面把它纠成 H，或把拟声句纠成 H —— 于是同一句音频躺在 emo=H 的 key 下，
+    重放却拿 emo=撒娇 去算 key，永远不命中，只能重新合成（用户：重开程序最近十条还要等）。
+    """
+    global _CACHE_EMO_VARIANTS
+    if _CACHE_EMO_VARIANTS is None:
+        vs = set()
+        try:
+            vs.update(EMOTION_PARAMS.keys())
+        except Exception:
+            pass
+        try:
+            vs.update(EMOTION_ALIAS.keys())
+            vs.update(EMOTION_ALIAS.values())
+        except Exception:
+            pass
+        vs.update(["H", "calm", "neutral", "soft", "撒娇", "哭腔", "紧张", "毒舌",
+                   "傲娇", "温柔", "生气", "害羞", "平静"])
+        vs.discard("")
+        _CACHE_EMO_VARIANTS = sorted(vs)
+    return _CACHE_EMO_VARIANTS
+
+
+def find_alt_cache(text, lang, emo):
+    """精确 key 没命中时，换各种情绪标签再算一遍 key，找同一句的已有音频。"""
+    for e in _emo_variants():
+        if e == emo:
+            continue
+        try:
+            p = _tts_cache_path(text, lang, e)
+        except Exception:
+            continue
+        if os.path.exists(p):
+            return p, e
+    return "", ""
+
+
+def probe_cache(text, lang, emo):
+    """**不加载模型、不拿合成锁**，直接按缓存找一段音频；找不到返回 b""。
+
+    api_tts 在 speak_ja 已知时先调这里：重放/重开程序命中的句子立刻返回，
+    不会因为另一句正在合成（合成锁被占）而排队等。情绪对不上时按变体找。
+    """
+    global _LAST_CACHE_KEY
+    try:
+        if lang == "ja":
+            text = normalize_ja_names(text)
+            text = _smooth_ja(text)
+        if emo in ("calm", "soft", "neutral", "calm(平静)", "soft(温柔)", ""):
+            if _looks_like_moan(text):
+                emo = "H"
+        seen = set()
+        cands = [emo]
+        try:
+            cands += _emo_variants()
+        except Exception:
+            pass
+        for e in cands:
+            if e in seen:
+                continue
+            seen.add(e)
+            try:
+                p = _tts_cache_path(text, lang, e)
+            except Exception:
+                continue
+            if os.path.exists(p):
+                try:
+                    with open(p, "rb") as f:
+                        data = f.read()
+                except Exception:
+                    continue
+                if data:
+                    _LAST_CACHE_KEY = os.path.basename(p)[:-4]
+                    return data
+    except Exception:
+        pass
+    return b""
+
+
 def _tts_cache_path(text, lang, emo):
     """文本+语种+情绪+参考音频版本 唯一决定一段音频。
 
@@ -1241,22 +1326,20 @@ def _recent_keep_paths():
                     _kp = cache_path_for_key(_v.get("key"))
                     if _kp:
                         keep.add(_kp)
-                # 2) 旧存档没存 key：按参数算，并把「场面纠偏」的变体也保护上
+                # 2) 旧存档没存 key：按参数算，并把**所有已存在的情绪变体**都保护上
                 #    （H 场面里原文件 key 是 H，存档 emo 却是 撒娇/哭腔 → 只算 raw 会漏）
                 _emos = {emo}
                 try:
-                    _hsline = (m.get("hs") == 1 or bool(m.get("hscene")))
-                    if _hsline and emo != "H":
-                        _emos.add("H")
-                    if emo == "H" and not _hsline:
-                        _emos.add("calm")
-                    if emo != "H" and _looks_like_moan(txt):
-                        _emos.add("H")
+                    _emos.update(_emo_variants())
                 except Exception:
                     pass
                 for _e in _emos:
                     try:
-                        keep.add(_tts_cache_path(txt, lang, _e))
+                        _p = _tts_cache_path(txt, lang, _e)
+                        # 精确情绪：即使文件还没写也加（调用方可能随后补写）
+                        # 其它变体：只保护真实存在的，避免保护集虚胖
+                        if _e == emo or os.path.exists(_p):
+                            keep.add(_p)
                     except Exception:
                         continue
                 n += 1
@@ -1587,6 +1670,29 @@ def _synthesize_inner(text, lang, timeout, emo, port=0):
                             pass
                         _record_gain(_cp, _cached)      # 侧车缺了就补一份，下次直接读
                         return _cached
+            except Exception:
+                pass
+        # 精确没命中：同一句可能躺在别的情绪标签下（H 场面纠偏 / 拟声句纠偏）。
+        # 只多算几个 hash，能省掉 3~15 秒重新合成。
+        try:
+            _alt_p, _alt_e = find_alt_cache(text, lang, emo)
+        except Exception:
+            _alt_p, _alt_e = "", ""
+        if _alt_p:
+            try:
+                with open(_alt_p, 'rb') as _f:
+                    _cached = _f.read()
+                if _cached:
+                    diag.count("tts.hit_alt")
+                    _LAST_CACHE_KEY = os.path.basename(_alt_p)[:-4]
+                    try:
+                        import applog
+                        applog.log("TTS 缓存命中（情绪变体 %s→%s）len=%d key=%s"
+                                   % (emo, _alt_e, len(text), _LAST_CACHE_KEY[:8]), "TTS")
+                    except Exception:
+                        pass
+                    _record_gain(_alt_p, _cached)
+                    return _cached
             except Exception:
                 pass
         # 没有缓存才需要权重：没走进程池时要先把当前角色的权重切过来

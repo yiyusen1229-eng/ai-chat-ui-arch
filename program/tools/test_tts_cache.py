@@ -246,6 +246,46 @@ def main():
     check("非法 key（路径穿越）返回空", TC.cache_path_for_key("../../etc/passwd") == "")
     shutil.rmtree(d4, ignore_errors=True)
 
+    print("[11] 情绪标签对不上时，按其它情绪变体找同一句的缓存")
+    d5 = tempfile.mkdtemp(prefix="wa2_emo_")
+    TC._TTS_CACHE_DIR = d5
+    txt = "テスト用の台詞です"
+    hp2 = TC._tts_cache_path(txt, "ja", "H")          # 当初按 H 合成
+    os.makedirs(os.path.dirname(hp2), exist_ok=True)
+    io.open(hp2, "wb").write(b"H-CACHED")
+    calls2 = {"n": 0}
+    real_ensure2, real_ready2, real_post2 = TC._ensure_char_model, TC._ready, TC._post
+    TC._ensure_char_model = lambda: (calls2.__setitem__("n", calls2["n"] + 1) or True)
+    TC._ready = True
+    TC._post = lambda *a, **k: b"NEW"
+    try:
+        got = TC._synthesize_inner(txt, "ja", 3000, "哭腔", port=0)   # 存档里标的情绪
+    finally:
+        TC._ensure_char_model, TC._ready, TC._post = real_ensure2, real_ready2, real_post2
+    check("情绪变体命中（哭腔→H 的旧缓存）", got == b"H-CACHED", got)
+    check("情绪变体命中时也不切权重", calls2["n"] == 0, calls2["n"])
+    check("命中变体时把实际 key 回传", TC.last_cache_key() == os.path.basename(hp2)[:-4],
+          TC.last_cache_key())
+    shutil.rmtree(d5, ignore_errors=True)
+
+    print("[12] 不加载模型、不拿合成锁也能查缓存（重放排队问题）")
+    d6 = tempfile.mkdtemp(prefix="wa2_probe_")
+    TC._TTS_CACHE_DIR = d6
+    txt2 = "プローブ用の台詞"
+    hp3 = TC._tts_cache_path(TC._smooth_ja(TC.normalize_ja_names(txt2)), "ja", "H")
+    os.makedirs(os.path.dirname(hp3), exist_ok=True)
+    io.open(hp3, "wb").write(b"PROBED")
+    real_ready3 = TC._ready
+    TC._ready = False
+    try:
+        got2 = TC.probe_cache(txt2, "ja", "哭腔")
+        miss2 = TC.probe_cache("存在しない台詞", "ja", "calm")
+    finally:
+        TC._ready = real_ready3
+    check("模型没就绪时也能命中缓存", got2 == b"PROBED", got2)
+    check("找不到时返回空", miss2 == b"", miss2)
+    shutil.rmtree(d6, ignore_errors=True)
+
     print()
     if FAILS:
         print("失败 %d 项：%s" % (len(FAILS), "、".join(FAILS)))

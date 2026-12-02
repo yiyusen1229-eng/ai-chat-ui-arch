@@ -26,6 +26,25 @@ class TtsApi:
         except Exception as e:
             return self._json({"ok": False, "error": str(e)}, 500)
 
+    def _send_wav(self, data, key=""):
+        """发一段 wav（统一响度归一化 + 缓存 key 头）。"""
+        gain = {}
+        try:
+            data, gain = audio_gain.apply(data)
+        except Exception as e:
+            applog.log("响度归一化失败（照原样播）：%s" % e, "WARN")
+        self.send_response(200)
+        self.send_header("Content-Type", "audio/wav")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        if key:
+            self.send_header("X-TTS-Cache-Key", key)
+        self.send_header("X-Voice-Gain-DB", "%.2f" % (gain.get("gain_db") or 0.0))
+        if gain.get("lufs") is not None:
+            self.send_header("X-Voice-Lufs", "%.1f" % gain["lufs"])
+        self.end_headers()
+        self.wfile.write(data)
+
     def _tts(self):
         from main import (NO_MODELS, log, qs, translate_ja)
         """合成语音，返回 wav
@@ -54,22 +73,7 @@ class TtsApi:
                         _data = _f.read()
                 except Exception as e:
                     return self._json({"error": str(e)}, 500)
-                _gain = {}
-                try:
-                    _data, _gain = audio_gain.apply(_data)
-                except Exception as e:
-                    applog.log("响度归一化失败（照原样播）：%s" % e, "WARN")
-                self.send_response(200)
-                self.send_header("Content-Type", "audio/wav")
-                self.send_header("Content-Length", str(len(_data)))
-                self.send_header("Cache-Control", "no-store")
-                self.send_header("X-TTS-Cache-Key", _key)
-                self.send_header("X-Voice-Gain-DB", "%.2f" % (_gain.get("gain_db") or 0.0))
-                if _gain.get("lufs") is not None:
-                    self.send_header("X-Voice-Lufs", "%.1f" % _gain["lufs"])
-                self.end_headers()
-                self.wfile.write(_data)
-                return
+                return self._send_wav(_data, _key)
             # 成人场面：标签不是 H 就按 H 念。
             # 前端传了 hscene 就以它为准（重放旧句时带 1）；没传就用后端记住的当前场面
             # —— 多角色台词不会自带 H 标签，以前只有重放会强制，导致
@@ -114,18 +118,27 @@ class TtsApi:
             speak_char = qs(q, ("char", "speaker", "who")).strip()
             if not text:
                 return self._json({"error": "empty"}, 400)
+            speak_text = text
+            t_t0 = time.time()
+            if speak_ja:
+                speak_text = speak_ja
+                lang = "ja"
+                # 不等模型加载、不等合成锁：先查缓存（重放/重开程序最常见的就是命中）。
+                # 以前缓存检查在合成锁里面 —— 只要有一句在合成（动辄 10 秒），
+                # 其它已经缓存好的句子也只能排队等，表现就是“点哪句都要等”。
+                try:
+                    _probe = tts_client.probe_cache(speak_text, lang, emotion)
+                except Exception:
+                    _probe = b""
+                if _probe:
+                    return self._send_wav(_probe, tts_client.last_cache_key())
             if NO_MODELS:
                 return self._json({"error": "安全模式: 未加载语音模型"}, 503)
             if not tts_client.start():
                 # 语音还在预热: 立刻返回, 前端只显示文字
                 applog.log("语音未就绪: %s" % tts_client.status(), "WARN")
                 return self._json({"error": "语音未就绪"}, 503)
-            speak_text = text
-            t_t0 = time.time()
-            if speak_ja:
-                speak_text = speak_ja
-                lang = "ja"
-            elif lang == "ja":
+            if not speak_ja and lang == "ja":
                 ja = translate_ja(text)
                 if ja:
                     speak_text = ja
@@ -142,27 +155,12 @@ class TtsApi:
                        % (len(data or b""), time.time() - t_s0), "TTS")
             if not data:
                 return self._json({"error": tts_client.status()}, 500)
-            # 响度归一化（#7）：量一次响度，把增益应用到**发出去的字节**上；
-            # 缓存里的 wav 一个字节不改，增益另外记在 .gain.json 侧车里。
-            gain = {}
-            try:
-                data, gain = audio_gain.apply(data)
-            except Exception as e:
-                applog.log("响度归一化失败（照原样播）：%s" % e, "WARN")
-            self.send_response(200)
-            self.send_header("Content-Type", "audio/wav")
-            self.send_header("Content-Length", str(len(data)))
-            self.send_header("Cache-Control", "no-store")
+            # 响度归一化 + 缓存 key 头都在 _send_wav 里；缓存里的 wav 一个字节不改，
+            # 增益另外记在 .gain.json 侧车里。
             try:
                 _ck = tts_client.last_cache_key()
-                if _ck:
-                    self.send_header("X-TTS-Cache-Key", _ck)
             except Exception:
-                pass
-            self.send_header("X-Voice-Gain-DB", "%.2f" % (gain.get("gain_db") or 0.0))
-            if gain.get("lufs") is not None:
-                self.send_header("X-Voice-Lufs", "%.1f" % gain["lufs"])
-            self.end_headers()
-            self.wfile.write(data)
+                _ck = ""
+            return self._send_wav(data, _ck)
         except Exception as e:
             return self._json({"error": str(e)}, 500)
