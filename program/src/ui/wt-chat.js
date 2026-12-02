@@ -325,6 +325,27 @@
 
       /* 等这句语音真的播完，再告诉自动模式 —— 否则会抢下一句 */
       try { await voiceDone; } catch (e) {}
+      /* 这句「实际用的语音参数 + 服务端缓存 key」落到 history：
+         重开程序后回想重放直接 /api/tts?key= 一次命中，不用再等重新合成。
+         key 是响应头回来的，所以这里再存一次盘（防抖 1.5s）。 */
+      try {
+        if (_he && window.__lastVoiceReq) {
+          _he.voice = {
+            t: window.__lastVoiceReq.t || "",
+            l: window.__lastVoiceReq.l || "",
+            e: window.__lastVoiceReq.e || "",
+            c: window.__lastVoiceReq.c || "",
+            key: window.__lastVoiceReq.key || ""
+          };
+          if (WA2.backlog && WA2.backlog.setVoiceOnLast) WA2.backlog.setVoiceOnLast(window.__lastVoiceReq);
+          if (!_rpl) {
+            clearTimeout(window.__voiceSaveTimer);
+            window.__voiceSaveTimer = setTimeout(function () {
+              try { sessionSave(); } catch (e) {}
+            }, 1500);
+          }
+        }
+      } catch (e) {}
       if (!_rpl) try { if (WA2.auto && WA2.auto.lineDone) WA2.auto.lineDone(); } catch (e) {}
     return true;
   }

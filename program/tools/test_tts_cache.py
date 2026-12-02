@@ -220,6 +220,8 @@ def main():
         TC._ensure_char_model, TC._ready, TC._post = real_ensure, real_ready, real_post
     check("命中时直接返回缓存", data == b"FAKE-CACHED", data)
     check("命中时没调 _ensure_char_model（不切权重）", calls["n"] == 0, calls["n"])
+    check("命中时记下本次缓存 key（回传给前端存进历史）",
+          TC.last_cache_key() == os.path.basename(hp)[:-4], TC.last_cache_key())
 
     os.remove(hp)
     calls["n"] = 0
@@ -232,6 +234,17 @@ def main():
         TC._ensure_char_model, TC._ready, TC._post = real_ensure, real_ready, real_post
     check("没缓存时才去切权重", calls["n"] == 1, calls["n"])
     shutil.rmtree(d2, ignore_errors=True)
+
+    print("[10] 按缓存 key 直取（存档里存了 voice.key，重开程序也能一次命中）")
+    d4 = tempfile.mkdtemp(prefix="wa2_key_")
+    TC._TTS_CACHE_DIR = d4
+    k = "0123456789abcdef0123"
+    kp = os.path.join(d4, k + ".wav")
+    io.open(kp, "wb").write(b"WAV")
+    check("合法 key 能找到文件", TC.cache_path_for_key(k) == kp)
+    check("不存在的 key 返回空", TC.cache_path_for_key("abcdef0123456789abcd") == "")
+    check("非法 key（路径穿越）返回空", TC.cache_path_for_key("../../etc/passwd") == "")
+    shutil.rmtree(d4, ignore_errors=True)
 
     print()
     if FAILS:

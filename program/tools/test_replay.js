@@ -267,6 +267,21 @@ const sleep = function (ms) { return new Promise(function (r) { setTimeout(r, ms
   handlers.keydown({ key: "Escape", preventDefault: function () {}, stopImmediatePropagation: function () {} });
   check("Esc 退出重演", R.isActive() === false);
 
+  /* ---------- 9.5 纯（动作）玩家消息：直接显示、不显示名字 ---------- */
+  R.stop();
+  sandbox.window.__history.length = 0;
+  sandbox.window.__history.push({ role: "user", content: "（我推开门）" });
+  sandbox.window.__history.push({ role: "assistant", zh: "「……」", emo: "calm" });
+  calls.length = 0;
+  R.config.prefetch = false;
+  check("纯动作玩家行能开始", R.start(0) === true);
+  await sleep(150);
+  check("纯动作消息直接显示（不包「」）",
+        calls.some(function (c) { return c[0] === "showReply" && c[1] === "（我推开门）"; }), calls);
+  check("纯动作消息不显示名字牌",
+        els.namePlate.style.visibility === "hidden" && els.namePlate.textContent === "");
+  R.stop();
+
   /* ---------- 10. 空历史 / 重复 start ---------- */
   R.stop();
   const saved = sandbox.window.__history;

@@ -42,6 +42,34 @@ class TtsApi:
             text = qs(q, ("text", "t")).strip()
             lang = qs(q, ("lang",), "zh").strip() or "zh"
             emotion = qs(q, ("emotion", "emo"), "neutral").strip() or "neutral"
+            # 只按缓存 key 取：前端把「这句当初合成用的 key」存进存档，重放到
+            # 重开程序后也能一次命中（不用再靠 emotion/参数猜；旧音频不会被误念）
+            _key = qs(q, ("key", "k")).strip()
+            if _key:
+                _kp = tts_client.cache_path_for_key(_key)
+                if not _kp:
+                    return self._json({"error": "cache miss"}, 404)
+                try:
+                    with open(_kp, "rb") as _f:
+                        _data = _f.read()
+                except Exception as e:
+                    return self._json({"error": str(e)}, 500)
+                _gain = {}
+                try:
+                    _data, _gain = audio_gain.apply(_data)
+                except Exception as e:
+                    applog.log("响度归一化失败（照原样播）：%s" % e, "WARN")
+                self.send_response(200)
+                self.send_header("Content-Type", "audio/wav")
+                self.send_header("Content-Length", str(len(_data)))
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("X-TTS-Cache-Key", _key)
+                self.send_header("X-Voice-Gain-DB", "%.2f" % (_gain.get("gain_db") or 0.0))
+                if _gain.get("lufs") is not None:
+                    self.send_header("X-Voice-Lufs", "%.1f" % _gain["lufs"])
+                self.end_headers()
+                self.wfile.write(_data)
+                return
             # 成人场面：标签不是 H 就按 H 念。
             # 前端传了 hscene 就以它为准（重放旧句时带 1）；没传就用后端记住的当前场面
             # —— 多角色台词不会自带 H 标签，以前只有重放会强制，导致
@@ -125,6 +153,12 @@ class TtsApi:
             self.send_header("Content-Type", "audio/wav")
             self.send_header("Content-Length", str(len(data)))
             self.send_header("Cache-Control", "no-store")
+            try:
+                _ck = tts_client.last_cache_key()
+                if _ck:
+                    self.send_header("X-TTS-Cache-Key", _ck)
+            except Exception:
+                pass
             self.send_header("X-Voice-Gain-DB", "%.2f" % (gain.get("gain_db") or 0.0))
             if gain.get("lufs") is not None:
                 self.send_header("X-Voice-Lufs", "%.1f" % gain["lufs"])

@@ -62,7 +62,8 @@
                  emo: m.emo || "",
                  narr: !!m.narr,
                  speaker: m.speaker || "",
-                 cid: m.cid || "" };
+                 cid: m.cid || "",
+                 act: m.act || m.action_zh || "" };
       }
     }
     return { zh: "", ja: "", narr: false, speaker: "", cid: "" };
@@ -257,6 +258,14 @@
       shown = quoteLine(rawZh);
     }
     try { showReply(shown); } catch (e) { $("msgText").textContent = shown; }
+    /* 读档后左上角动作文本也要还原（以前只有重演才有，读档进来动作区是空的） */
+    try {
+      if (!narr) {
+        var _act = String(line.act || line.action_zh || "").trim();
+        if (WA2.chat && WA2.chat.setPendingAction) WA2.chat.setPendingAction(_act, "");
+        if (typeof renderThinking === "function") renderThinking();
+      }
+    } catch (e) {}
 
     if (narr || isOther) return;          /* 旁白 / 别人的话：不出语音 */
     if (!ja || !hasKana(ja)) return;      /* 没有日语原文（存的是中文字幕）：不念 */

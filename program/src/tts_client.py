@@ -1140,6 +1140,26 @@ def _model_sig():
     return os.path.basename(m["gpt"]) + "|" + os.path.basename(m["sovits"])
 
 
+_LAST_CACHE_KEY = ""
+
+
+def cache_path_for_key(key):
+    """按缓存 key（文件名里的 hash）找 wav；非法/不存在返回 ""。
+
+    用途：前端把「这句当初合成用的 key」存进历史（_he.voice.key），重放时直接按 key
+    取文件 —— 不用再靠 emotion/参数去猜，重开程序后也能一次命中。
+    """
+    k = (key or "").strip()
+    if not re.match(r"^[0-9a-f]{16,32}$", k):
+        return ""
+    p = os.path.join(_TTS_CACHE_DIR, k + ".wav")
+    return p if os.path.exists(p) else ""
+
+
+def last_cache_key():
+    return _LAST_CACHE_KEY
+
+
 def _tts_cache_path(text, lang, emo):
     """文本+语种+情绪+参考音频版本 唯一决定一段音频。
 
@@ -1214,10 +1234,31 @@ def _recent_keep_paths():
                 else:
                     lang = "zh"
                 emo = (m.get("emo") or "").strip() or "calm"
+                # 1) 历史里存了「这句当初实际用的缓存 key」：直接按 key 保护（最准，
+                #    重开程序后重放也按 key 命中，不用再按文字/情绪去猜）
+                _v = m.get("voice")
+                if isinstance(_v, dict) and _v.get("key"):
+                    _kp = cache_path_for_key(_v.get("key"))
+                    if _kp:
+                        keep.add(_kp)
+                # 2) 旧存档没存 key：按参数算，并把「场面纠偏」的变体也保护上
+                #    （H 场面里原文件 key 是 H，存档 emo 却是 撒娇/哭腔 → 只算 raw 会漏）
+                _emos = {emo}
                 try:
-                    keep.add(_tts_cache_path(txt, lang, emo))
+                    _hsline = (m.get("hs") == 1 or bool(m.get("hscene")))
+                    if _hsline and emo != "H":
+                        _emos.add("H")
+                    if emo == "H" and not _hsline:
+                        _emos.add("calm")
+                    if emo != "H" and _looks_like_moan(txt):
+                        _emos.add("H")
                 except Exception:
-                    continue
+                    pass
+                for _e in _emos:
+                    try:
+                        keep.add(_tts_cache_path(txt, lang, _e))
+                    except Exception:
+                        continue
                 n += 1
                 if n >= KEEP_PER_SAVE:
                     break
@@ -1503,7 +1544,7 @@ def synthesize(text, lang="zh", timeout=SYNTH_TIMEOUT_S, emo="neutral", char="")
 
 
 def _synthesize_inner(text, lang, timeout, emo, port=0):
-    global _last_err, _ready
+    global _last_err, _ready, _LAST_CACHE_KEY
     if not _ready:
         return None
     if lang == "ja":
@@ -1522,6 +1563,10 @@ def _synthesize_inner(text, lang, timeout, emo, port=0):
         _cp = _tts_cache_path(text, lang, emo)
     except Exception:
         _cp = None
+    try:
+        _LAST_CACHE_KEY = os.path.basename(_cp)[:-4] if _cp else ""
+    except Exception:
+        _LAST_CACHE_KEY = ""
     if True:      # 锁已经在 synthesize() 外层拿过（Lock 不可重入）
         # **先看缓存**：key 里已经有参考音频/模型/参数的签名，不需要加载权重就能算出来。
         # 以前是先 _ensure_char_model() 再看缓存 —— 进程池不可用（某角色进程挂了）时，

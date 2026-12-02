@@ -129,9 +129,15 @@
                    不带的话 H 台词会被当成普通场面降成 calm 合成（2026-11-25 用户报） */
                 "&hscene=" + ((document.body.dataset.hscene === "1") ? "1" : "0") +
                 (window.__speakJa ? "&speak_ja=" + encodeURIComponent(window.__speakJa) : ""))
-            .then(function (r) { if (!r.ok) throw new Error("tts " + r.status); return r.blob(); })
-            .then(function (blob) {
-              const u = URL.createObjectURL(blob);
+            .then(function (r) {
+              if (!r.ok) throw new Error("tts " + r.status);
+              try {
+                var _k2 = r.headers.get("X-TTS-Cache-Key");
+                if (_k2 && window.__lastVoiceReq) window.__lastVoiceReq.key = _k2;
+              } catch (e) {}
+              return r.blob();
+            })
+            .then(function (blob) {              const u = URL.createObjectURL(blob);
               const a = new Audio(u);
               a.onended = function () { URL.revokeObjectURL(u); };
               resolve(a);
@@ -143,6 +149,11 @@
       fetch("/api/tts?text=" + encodeURIComponent(text) + "&lang=" + voiceLangFor(text, speaker) + "&emotion=" + encodeURIComponent(emoFor(text)) + charQ(speaker) + "&hscene=" + ((document.body.dataset.hscene === "1") ? "1" : "0") + (window.__speakJa ? "&speak_ja=" + encodeURIComponent(window.__speakJa) : ""), ctrl ? { signal: ctrl.signal } : {})
         .then((r) => {
           if (!r.ok) throw new Error("tts " + r.status);
+          /* 记下服务端真正用的缓存 key：存进 history，重开程序后重放按 key 一次命中 */
+          try {
+            var _k = r.headers.get("X-TTS-Cache-Key");
+            if (_k && window.__lastVoiceReq) window.__lastVoiceReq.key = _k;
+          } catch (e) {}
           return r.blob();
         })
         .then((blob) => {

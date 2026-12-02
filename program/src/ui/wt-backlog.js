@@ -75,6 +75,10 @@
     if (role === "assistant" && !narr) {
       text = "「" + String(text).replace(/^[「『]/, "").replace(/[」』]$/, "") + "」";
     }
+    /* 玩家的话在回想里也用「」括起来（和角色台词同一格式） */
+    if (role === "user") {
+      text = "「" + String(text).replace(/^[「『]/, "").replace(/[」』]$/, "") + "」";
+    }
     /* 长句按面板宽度折行：每行最多 26 个全角字（游戏里也是这个宽度） */
     const CH = 26;
     const lines = [];
@@ -136,8 +140,33 @@
     row.classList.toggle("hl", !!on);
   }
 
-  /* 重播某一行：把这条记录的日文原句重新丢给语音模型 */
+  /* 重播某一行：把这条记录的日文原句重新丢给语音模型。
+     并发规则（用户 2026-12-02）：
+       · 同一时间只播「最后点的那一条」；
+       · 点新的一条时立刻停掉当前正在放的（不等它放完）；
+       · 新的一条如果还没加载出来，就等它加载出来再开始（中间保持安静），
+         期间又点了别的，就以更新的那次为准。
+     实现：每次点击 ++voiceGen；异步回来的旧结果 gen 对不上就丢弃（含 abort 的 fetch）。 */
   let backlogPlayingRow = null;
+  var voiceGen = 0;
+  var voiceAudio = null;
+  var voiceUrl = "";
+  var voiceAbort = null;
+
+  function _stopBacklogAudio() {
+    try { if (voiceAbort) { voiceAbort.abort(); } } catch (e) {}
+    voiceAbort = null;
+    var a = voiceAudio;
+    voiceAudio = null;
+    if (a) {
+      try { a.onended = null; a.onerror = null; a.pause(); } catch (e) {}
+    }
+    if (voiceUrl) {
+      try { URL.revokeObjectURL(voiceUrl); } catch (e) {}
+      voiceUrl = "";
+    }
+  }
+
   function replayBacklogVoice(row) {
     const ja = (row.dataset.ja || "").trim();
     /* 以前这里还要 window.__voiceOk —— 那是页面加载时查一次的标志，
@@ -146,13 +175,17 @@
     if (!ja) return;
     if (WA2.perf && !WA2.perf.can("REPLAYING")) return;   // 切角色 / 流式输出中不许重播
     if (WA2.perf) { WA2.perf.interrupt("REPLAYING"); WA2.perf.begin("REPLAYING"); }
+
+    var gen = ++voiceGen;
+    _stopBacklogAudio();
+    try { stopSpeak(); } catch (e) {}
+
     if (backlogPlayingRow && backlogPlayingRow !== row) {
       delete backlogPlayingRow.dataset.playing;
       setRowHighlight(backlogPlayingRow, false);
       _setRowIcon(backlogPlayingRow, ICON_HER);
     }
     backlogPlayingRow = row;
-    try { stopSpeak(); } catch (e) {}
     row.dataset.playing = "1";
     /* 播放期间一直显示绿色播放图标（悬停图标同款），播完再恢复「…」 */
     _setRowIcon(row, ICON_PLAY);
@@ -175,20 +208,21 @@
               : ((row.dataset.emo || "").trim() ||
                  (window.emoOf ? window.emoOf(clean) : "calm"));
     const vLang = _useJa ? "ja" : "zh";
-    const done = function () {
-      if (done._ended) return;
-      done._ended = true;
-      if (WA2.perf) WA2.perf.end("REPLAYING");
-      delete row.dataset.playing;
-      setRowHighlight(row, false);
-      _setRowIcon(row, ICON_HER);        /* 播完恢复白气泡「…」 */
-      if (backlogPlayingRow === row) backlogPlayingRow = null;
+    const done = function (g) {
+      if (g !== voiceGen) return;                 /* 已经被更新的点击取代 */
+      try {
+        if (WA2.perf) WA2.perf.end("REPLAYING");
+        delete row.dataset.playing;
+        setRowHighlight(row, false);
+        _setRowIcon(row, ICON_HER);               /* 播完恢复白气泡「…」 */
+        if (backlogPlayingRow === row) backlogPlayingRow = null;
+      } catch (e) {}
     };
     const vText = (voiceReq && voiceReq.t) ? String(voiceReq.t) : clean;
     /* 这一句**当时**是不是成人场面：只认这一行自己的记录。
        2026-11-24 修：以前还 || 了「当前场面」（document.body.dataset.hscene），
        于是回想里点很早的普通台词，只要现在处在 H 场面，后端就被强制用 H 参考念
-       —— 用户报「重放早期语音，情绪跟最后一条一样」。
+        —— 用户报「重放早期语音，情绪跟最后一条一样」。
        现在**总是明确传 0/1**：后端拿到 hscene 参数就以它为准（见 api_tts）。 */
     const _hsVal = (row.dataset.hscene === "1") ? "1" : "0";
     const _hs = "&hscene=" + _hsVal;
@@ -197,26 +231,64 @@
     var _charQ = _sp ? ("&char=" + encodeURIComponent(_sp)) : "";
     /* 不是日语就别带 speak_ja：后端见到它会强制 lang=ja，中文会被当日语念 */
     var _spkJaq = _useJa ? ("&speak_ja=" + encodeURIComponent(clean)) : "";
-    fetch("/api/tts?text=" + encodeURIComponent(vText) + "&lang=" + encodeURIComponent(vLang) +
-          "&emotion=" + encodeURIComponent(emo) + _spkJaq + _hs + _charQ)
-      .then(function (r) { if (!r.ok) throw new Error("tts " + r.status); return r.blob(); })
-      .then(function (b) {
-        const u = URL.createObjectURL(b);
-        const a = new Audio(u);
-        WA2.voice._tts(a);
-        try { a.volume = voiceVolume(); } catch (e) {}
-        a.onended = function () { URL.revokeObjectURL(u); done(); };
-        a.onerror = function () { URL.revokeObjectURL(u); done(); };
-        a.play().catch(function () { done(); });
-      })
-      .catch(function () {
-        /* 503 / 合成失败别再一声不响了：提示一次，让用户知道是服务问题不是没点中 */
-        if (!window.__ttsReplayWarned) {
-          window.__ttsReplayWarned = 1;
-          try { (window.__toast || function () {})("语音没出来：语音服务未就绪或合成失败", 3200); } catch (e) {}
-        }
-        done();
+    function normalUrl() {
+      return "/api/tts?text=" + encodeURIComponent(vText) + "&lang=" + encodeURIComponent(vLang) +
+             "&emotion=" + encodeURIComponent(emo) + _spkJaq + _hs + _charQ;
+    }
+    function keyUrl() {
+      return (voiceReq && voiceReq.key) ? ("/api/tts?key=" + encodeURIComponent(voiceReq.key)) : "";
+    }
+    function fetchAudio(url) {
+      if (gen !== voiceGen) return Promise.reject(new Error("stale"));
+      var ctrl = (typeof AbortController !== "undefined") ? new AbortController() : null;
+      voiceAbort = ctrl;
+      return fetch(url, ctrl ? { signal: ctrl.signal } : {})
+        .then(function (r) {
+          /* 按 key 取：文件被清理了就退回按参数请求（会重新合成） */
+          if (url.indexOf("/api/tts?key=") === 0 && r.status === 404) {
+            return fetch(normalUrl());
+          }
+          if (!r.ok) throw new Error("tts " + r.status);
+          return r;
+        })
+        .then(function (r) { return r.blob(); });
+    }
+    var p0 = keyUrl() ? fetchAudio(keyUrl()) : fetchAudio(normalUrl());
+    p0.then(function (b) {
+      if (gen !== voiceGen) return;
+      voiceAbort = null;
+      var u = URL.createObjectURL(b);
+      voiceUrl = u;
+      var a = new Audio(u);
+      voiceAudio = a;
+      WA2.voice._tts(a);
+      try { a.volume = voiceVolume(); } catch (e) {}
+      a.onended = function () {
+        if (gen !== voiceGen) return;
+        _stopBacklogAudio();
+        done(gen);
+      };
+      a.onerror = function () {
+        if (gen !== voiceGen) return;
+        _stopBacklogAudio();
+        done(gen);
+      };
+      a.play().catch(function () {
+        if (gen !== voiceGen) return;
+        _stopBacklogAudio();
+        done(gen);
       });
+    }).catch(function (e) {
+      if (gen !== voiceGen) return;
+      voiceAbort = null;
+      if (e && (e.name === "AbortError" || String(e.message || "").indexOf("stale") >= 0)) return;
+      /* 503 / 合成失败别再一声不响了：提示一次，让用户知道是服务问题不是没点中 */
+      if (!window.__ttsReplayWarned) {
+        window.__ttsReplayWarned = 1;
+        try { (window.__toast || function () {})("语音没出来：语音服务未就绪或合成失败", 3200); } catch (e2) {}
+      }
+      done(gen);
+    });
   }
   /* 用当前 history 重建回想列表（读档 / 自动恢复 / 开新游戏时用） */
   function rebuildBacklog() {

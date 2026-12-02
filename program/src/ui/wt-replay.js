@@ -173,6 +173,16 @@
     return out;
   }
 
+  /* 整条消息只有（动作描写）时（如「（我推开门）」）：当旁白式动作句直接显示，
+     不包「」、也不显示名字牌。 */
+  function playerOnlyAction(text) {
+    var s = String(text || "").trim();
+    if (!/[（(【\[]/.test(s)) return false;
+    var rest = s.replace(/[（(【\[][^）)】\]]*[）)】\]]/g, "")
+                .replace(/[\s，。！？…、；：,.!?;:～~—\-]/g, "");
+    return rest === "";
+  }
+
   function showPlayerLine(m, instant) {
     var text = String(m.content || "").trim();
     try {
@@ -183,6 +193,19 @@
         if (WA2.chat && WA2.chat.setPendingAction) WA2.chat.setPendingAction(acts.join("　"), "");
       } catch (e) {}
       try { if (window.renderThinking) window.renderThinking({ noParen: true }); } catch (e) {}
+      /* 纯动作消息：直接当旁白显示在对话框里，不显示「你」这个名字 */
+      if (playerOnlyAction(text)) {
+        var plate0 = $("namePlate");
+        if (plate0) { plate0.textContent = ""; plate0.style.visibility = "hidden"; }
+        if (window.showReply) window.showReply(text);
+        else if ($("msgText")) $("msgText").textContent = text;
+        if (instant) {
+          var stop0 = (WA2.text && WA2.text.stopReveal) || window.stopReveal;
+          if (stop0) stop0();
+          while (WA2.text && WA2.text.nextPage && WA2.text.nextPage()) { if (stop0) stop0(); }
+        }
+        return Promise.resolve(true);
+      }
       /* 玩家的话也用和角色台词同一套格式：名字牌在左上角写「你」，台词用「」括起来 */
       var plate = $("namePlate");
       if (plate) {
