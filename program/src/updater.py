@@ -80,11 +80,27 @@ def _git_ok():
     return True, exe
 
 
+def _src_dir():
+    """包内/仓库里的源码目录（exe 版由 launcher.py 从这里加载代码）"""
+    return os.path.join(ROOT, "program", "src")
+
+
+def frozen_src_mode():
+    """打包版但源码在包内 program/src（可打补丁的形态）"""
+    return _frozen() and os.path.isdir(_src_dir())
+
+
 def detect():
     """能不能自动更新、走哪条路"""
     whitelist = list(WL_DIRS) + [f for f in WL_FILES]
     if _frozen():
-        # 打包版：exe 里的代码没法原地替换，只能整包换新的 exe / 压缩包
+        if frozen_src_mode():
+            # 打包版 + 包内源码：exe 只带依赖，代码从 <exe目录>/program/src 加载 →
+            # 补丁能打、更新只要下几 MB 代码（不用整包换）
+            return {"ok": True, "mode": "portable-src", "can_auto": True, "git": False,
+                    "git_detail": "打包版（源码在包内 program/src）：下载最新代码覆盖即可",
+                    "root": ROOT, "zip_url": ZIP_URL, "whitelist": whitelist}
+        # 老形态的打包版：代码全在 exe 里，没有源码可覆盖
         return {"ok": True, "mode": "portable", "can_auto": False, "git": False,
                 "git_detail": "打包版（exe）：代码在 exe 内部，只能整包替换",
                 "root": ROOT, "zip_url": ZIP_URL, "whitelist": whitelist}
@@ -164,8 +180,8 @@ def _download_zip(url, dst_dir, timeout=120, tag=""):
     return zp
 
 
-def _apply_zip(zip_url=None):
-    if _frozen():
+def _apply_zip(zip_url=None, allow_frozen=False):
+    if _frozen() and not allow_frozen:
         raise RuntimeError("打包版（exe）不能原地更新：请下载新的压缩包")
     tmp = tempfile.mkdtemp(prefix="wa2_upd_")
     try:
@@ -427,6 +443,79 @@ def apply_portable(zip_url=None):
     return progress()
 
 
+def _write_restart_batch(tmp):
+    """只负责「等本进程退干净 → 重新启动 exe」的批处理（纯 ASCII，路径走参数）。"""
+    lines = [
+        "@echo off",
+        "setlocal",
+        'set "APP=%~1"',
+        'set "EXE=%~2"',
+        "ping -n 4 127.0.0.1 >nul",
+        'start "" "%APP%\\%EXE%"',
+        'del "%~f0" >nul 2>&1',
+    ]
+    bat = os.path.join(tmp, "restart.bat")
+    with io.open(bat, "w", encoding="ascii", errors="replace", newline="\r\n") as f:
+        f.write("\r\n".join(lines) + "\r\n")
+    return bat
+
+
+def schedule_restart(delay=1.5, hard_exit=False):
+    """更新完自动重启：起个分离的批处理，等本进程退出后重新拉 exe。"""
+    tmp = os.path.join(WORK, "restart")
+    shutil.rmtree(tmp, ignore_errors=True)
+    os.makedirs(tmp, exist_ok=True)
+    bat = _write_restart_batch(tmp)
+    exe_name = os.path.basename(os.path.abspath(sys.executable))
+    flags = 0
+    for name in ("DETACHED_PROCESS", "CREATE_NEW_PROCESS_GROUP", "CREATE_NO_WINDOW"):
+        flags |= int(getattr(subprocess, name, 0))
+    subprocess.Popen(["cmd.exe", "/c", bat, ROOT, exe_name], cwd=ROOT,
+                     close_fds=True, creationflags=flags)
+    if hard_exit:
+        def _bye():
+            time.sleep(max(0.2, float(delay)))
+            os._exit(0)
+        threading.Thread(target=_bye, daemon=True).start()
+
+
+# ---------------------------------------------------------------- 打补丁
+def patch_supported():
+    """能不能给这个安装形态打补丁（源码安装 / 带 program/src 的打包版）"""
+    return (not _frozen()) or frozen_src_mode()
+
+
+def patch_root():
+    """补丁打到哪：补丁里的路径都是 program/src/... 这种，根就是仓库根/包根"""
+    if _frozen():
+        if not frozen_src_mode():
+            raise RuntimeError("这个包没有源码（代码冻在 exe 里），打不了补丁：请换整包更新")
+        return ROOT
+    return ROOT
+
+
+def backup_for_patch():
+    dst, _made = _backup_paths(["program/src", "program/tools"])
+    return dst
+
+
+def apply_patch_text(text):
+    """把 unified diff（other/docs/patches/*.patch 那种）打到源码目录上。
+
+    先备份到 work_scratch/patch_backup_<时间>/；patchkit 会「先全部算完再落盘」，
+    所以打不上时一个文件都不会改。返回 {"ok", "files", "failed", "modified", "backup", ...}。
+    """
+    if not patch_supported():
+        raise RuntimeError("这个包没有源码（代码冻在 exe 里），打不了补丁：请换整包更新")
+    import patchkit
+    root = patch_root()
+    backup = backup_for_patch()
+    res = patchkit.apply_to(root, text)
+    res["backup"] = backup
+    res["root"] = root
+    return res
+
+
 def _local_version():
     if _frozen():
         return _ver.VERSION          # 打包版没有 version.json，版本号就在 exe 里
@@ -442,11 +531,12 @@ def _local_version():
 def apply(zip_url=None, wait=False):
     """开始更新（默认后台线程）。返回进度快照。"""
     global _THREAD
-    if _frozen():
-        # 打包版没有源码树：绝不假装更新（以前会往 exe 上一级目录乱写一套 program/src）
+    if _frozen() and not frozen_src_mode():
+        # 老形态的便携包（代码全在 exe 里）：没有源码可覆盖，绝不假装更新
         _set(running=False, stage="停止", percent=0, ok=False,
              message="请下载新版本压缩包",
-             error="打包版（exe）不能原地更新：请下载新的压缩包，解压后替换整个文件夹")
+             error="这个包没有源码（代码在 exe 里），打不了补丁 / 不能原地更新："
+                   "请下载新的整包，或用带 program/src 的源码版包")
         return progress()
     if progress().get("running"):
         return progress()
@@ -457,10 +547,14 @@ def apply(zip_url=None, wait=False):
 
     def run():
         try:
-            res = _apply_git() if ok else _apply_zip(zip_url)
+            res = _apply_git() if ok else _apply_zip(zip_url, allow_frozen=True)
             extra = {"uptodate": True} if res.get("uptodate") else {}
             _set(running=False, ok=True, version=res.get("version", ""),
                  percent=100, message=res.get("message") or "完成", **extra)
+            if not ok and frozen_src_mode():
+                # 源码版便携包：代码换好了，自动重启让新代码生效
+                _set(message="已更新到 %s，正在重启程序" % (res.get("version") or ""))
+                schedule_restart(delay=1.5, hard_exit=True)
         except Exception as e:
             _set(running=False, ok=False, error="%s: %s" % (type(e).__name__, e),
                  message="更新失败")

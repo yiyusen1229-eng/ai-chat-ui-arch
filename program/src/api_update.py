@@ -234,6 +234,49 @@ class UpdateApi:
         _write_seen(seen)
         return self._json({"ok": True, "version": seen.get("version") or ""})
 
+    def _patch_apply(self):
+        """给 exe / 源码安装打补丁（unified diff）：POST {url} 或 {file} 或 {text}。
+
+        - exe（带 program/src 的源码版便携包）：补丁打到包内 program/src，打完自动重启；
+        - 源码安装：补丁打到仓库里的 program/src（先备份到 work_scratch/patch_backup_*）；
+        - 老形态 exe（代码全在 exe 里）：直接拒绝（没有可覆盖的源码）。
+        """
+        try:
+            body = self._body() or {}
+        except Exception:
+            body = {}
+        if not isinstance(body, dict):
+            body = {}
+        url = str(body.get("url") or "").strip()
+        path = str(body.get("file") or "").strip()
+        text = body.get("text")
+        text = text if isinstance(text, str) else ""
+        try:
+            if not text:
+                if url:
+                    from urllib.parse import urlparse
+                    u = urlparse(url)
+                    if u.scheme not in ("http", "https"):
+                        return self._json({"ok": False, "error": "只允许 http/https 补丁地址"})
+                    req = urllib.request.Request(url, headers={"User-Agent": "WA2-Kazusa-Bot"})
+                    with urllib.request.urlopen(req, timeout=60) as r:
+                        text = r.read().decode("utf-8-sig", "replace")
+                elif path:
+                    with io.open(path, encoding="utf-8-sig", errors="replace") as f:
+                        text = f.read()
+            if not text.strip():
+                return self._json({"ok": False,
+                                   "error": "没有补丁内容（给 url / file / text 三选一）"})
+            res = updater.apply_patch_text(text)
+            res["mode"] = "portable-src" if updater.frozen_src_mode() else "source"
+            if res.get("ok") and updater.frozen_src_mode():
+                # 源码版便携包：补丁已落盘，重启后生效
+                updater.schedule_restart(delay=2.0, hard_exit=False)
+                res["restart"] = "请关掉窗口重开（或等程序自动重启，最多几秒）"
+            return self._json(res)
+        except Exception as e:
+            return self._json({"ok": False, "error": "%s: %s" % (type(e).__name__, e)})
+
     def _update_apply(self):
         """一键更新：后台跑，前端用 /api/update/status 轮询。
 

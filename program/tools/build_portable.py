@@ -22,6 +22,13 @@ import sys
 import time
 import zipfile
 
+# 控制台是 GBK 时，脚本里那几个 ✗/→ 字符会把 print 打崩（构建到一半崩过）
+try:
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+except Exception:
+    pass
+
 BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # program/
 SRC = os.path.join(BASE, "src")
 RES = os.path.join(BASE, "res")
@@ -89,7 +96,7 @@ args = [PY, "-m", "PyInstaller", "--noconfirm", "--onedir", "--windowed",
         "--collect-all", "webview", "--collect-all", "PIL",
         "--collect-submodules", "PIL", "--hidden-import", "clr_loader",
         "--hidden-import", "fontTools", "--hidden-import", "tts_client",
-        "--hidden-import", "applog", "main.py"]
+        "--hidden-import", "applog", "--hidden-import", "main", "launcher.py"]
 r = subprocess.run(args, cwd=APP, capture_output=True, text=True,
                    encoding="utf-8", errors="replace")
 built = os.path.join(APP, "dist", NAME, NAME + ".exe")
@@ -103,6 +110,29 @@ if not ok:
 # ---------- 5. 复制产物 + 运行时文件（不含存档） ----------
 shutil.rmtree(OUTDIR, ignore_errors=True)
 shutil.copytree(os.path.join(APP, "dist", NAME), OUTDIR)
+
+# 5a. 把**源码**也放进包：exe 由 launcher.py 启动，优先加载 <exe目录>/program/src 里的代码。
+#     这样补丁（git diff）能直接打到这个目录上（updater 的 portable-src 模式 + /api/patch/apply）。
+_IGN = ["__pycache__", "*.pyc",
+        # 这几个是开发机上的运行时数据，不能带进包（config.json 里还有旧测试 key）
+        "config.json", "config.example.json", "*.bak",
+        "story_index*.json.gz", "prefs.json", "memory.json", "fewshot.json"]
+for _rel in ("src", "tools"):
+    _src = os.path.join(BASE, _rel)
+    _dst = os.path.join(OUTDIR, "program", _rel)
+    if not os.path.isdir(_src):
+        continue
+    _ign = list(_IGN)
+    if _rel == "tools":
+        # 自测脚本里本来就写着「假 key」当测试数据，扫描会当成真 key 中止打包；
+        # 运行时不跑它们，补丁里要新增也能由 patchkit 建出来 —— 不打包最省事
+        _ign += ["test_*.py", "归档"]
+    shutil.copytree(_src, _dst, dirs_exist_ok=True,
+                    ignore=shutil.ignore_patterns(*_ign))
+_docs = os.path.normpath(os.path.join(BASE, "..", "other", "docs"))
+if os.path.isdir(_docs):
+    shutil.copytree(_docs, os.path.join(OUTDIR, "other", "docs"), dirs_exist_ok=True,
+                    ignore=shutil.ignore_patterns("patches", "examples"))
 
 
 def _copy_into(src, name):

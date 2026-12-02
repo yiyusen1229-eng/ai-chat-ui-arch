@@ -1630,6 +1630,9 @@ class Handler(UpdateApi, ChatApi, WindowApi, CharApi, CharPackApi, MemoryApi,
 
     def do_POST(self):
         self._req_start = time.time()
+        if self.path.startswith("/api/patch/apply"):
+            # 打补丁（unified diff）：源码版便携包打到包内 program/src，源码安装打到仓库
+            return self._patch_apply()
         if self.path.startswith("/api/update/apply"):
             # 一键更新：整份代码取最新，不走补丁链（漏几版都没关系）
             return self._update_apply()

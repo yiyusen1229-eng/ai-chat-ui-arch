@@ -285,12 +285,25 @@ def _run(tmp):
     updater._frozen = lambda: True
     try:
         d4 = updater.detect()
-        check("打包版识别为 portable", d4.get("mode") == "portable", d4)
-        check("打包版 can_auto=False", d4.get("can_auto") is False, d4)
-        check("打包版给出拒绝原因", "打包版" in (d4.get("git_detail") or ""), d4)
-        updater.apply(wait=True)
-        p4 = updater.progress()
-        check("打包版 apply 直接拒绝", p4.get("ok") is False and "打包版" in (p4.get("error") or ""), p4)
+        d4 = updater.detect()
+        # 新形态（2026-12-02 起）：包内有 program/src → 可打补丁、可下代码更新
+        check("源码版打包版识别为 portable-src", d4.get("mode") == "portable-src", d4)
+        check("源码版打包版 can_auto=True", d4.get("can_auto") is True, d4)
+        check("源码版打包版能打补丁", updater.patch_supported() is True)
+        # 旧形态（代码全在 exe 里，包内没有 program/src）→ 只能整包换
+        old_src = updater._src_dir
+        updater._src_dir = lambda: os.path.join(tmp, "nowhere", "program", "src")
+        try:
+            d5 = updater.detect()
+            check("老形态识别为 portable", d5.get("mode") == "portable", d5)
+            check("老形态 can_auto=False", d5.get("can_auto") is False, d5)
+            check("老形态拒绝原因写清楚", "exe" in (d5.get("git_detail") or ""), d5)
+            check("老形态不能打补丁", updater.patch_supported() is False)
+            updater.apply(wait=True)
+            p4 = updater.progress()
+            check("老形态 apply 直接拒绝", p4.get("ok") is False, p4)
+        finally:
+            updater._src_dir = old_src
         check("打包版没动本地文件", read(os.path.join(prog, "src", "keep.py")) == "# 新版本\n")
         # ROOT 不许指到 exe 上一级
         fake_dir = os.path.join(tmp, "app")
@@ -410,6 +423,41 @@ def _run(tmp):
     finally:
         updater._frozen = orig_frozen2
         updater.ROOT, updater.WORK = orig_root, orig_work
+
+    print("[打补丁接口] apply_patch_text：先备份再落盘，打不上一个文件都不改")
+    orig_root2, orig_work2 = updater.ROOT, updater.WORK
+    try:
+        pr = os.path.join(tmp, "patchroot")
+        write(os.path.join(pr, "program", "src", "x.py"), "a\nb\nc\n")
+        updater.ROOT, updater.WORK = pr, os.path.join(pr, "work_scratch")
+        good = """diff --git a/program/src/x.py b/program/src/x.py
+--- a/program/src/x.py
++++ b/program/src/x.py
+@@ -1,3 +1,3 @@
+ a
+-b
++B
+ c
+"""
+        rp = updater.apply_patch_text(good)
+        check("打补丁成功", rp.get("ok") is True, rp)
+        check("文件改对了", read(os.path.join(pr, "program", "src", "x.py")) == "a\nB\nc\n",
+              read(os.path.join(pr, "program", "src", "x.py")))
+        check("留了备份目录", bool(rp.get("backup")) and os.path.isdir(rp.get("backup")), rp.get("backup"))
+        bad = """diff --git a/program/src/x.py b/program/src/x.py
+--- a/program/src/x.py
++++ b/program/src/x.py
+@@ -1,3 +1,3 @@
+ nope
+-totally
++different
+ context
+"""
+        rp2 = updater.apply_patch_text(bad)
+        check("打不上时整体失败", rp2.get("ok") is False, rp2)
+        check("失败时文件没动", read(os.path.join(pr, "program", "src", "x.py")) == "a\nB\nc\n")
+    finally:
+        updater.ROOT, updater.WORK = orig_root2, orig_work2
 
     print()
     if FAILS:

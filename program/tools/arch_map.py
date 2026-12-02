@@ -24,6 +24,8 @@ OUT = os.path.join(ROOT, "..", "other", "docs", "架构", "映射表.md")
 # 一级/二级归属（按文件名）。加新文件一定要在这里登记，否则表里显示「未登记」。
 LEVELS = {
     "main.py": ("一级 · 后端服务", "主入口（HTTP 服务 + 窗口 + 启动）"),
+    "launcher.py": ("一级 · 启动器", "打包版入口：优先从包内 program/src 加载代码（补丁能生效），没有就回退冻结版"),
+    "patchkit.py": ("二级 · 更新", "内置 unified diff 打补丁器（给 exe/源码版打 other/docs/patches/*.patch，不依赖 git）"),
     "text_parse.py": ("二级 · 核心", "回复标签解析、日文清理（纯函数）"),
     "emotion.py": ("二级 · 核心", "情绪迟滞：立绘表情/参考音频别一句话一跳（settle/last/reset）"),
     "applog.py": ("二级 · 核心", "日志文件"),
