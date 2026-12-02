@@ -186,7 +186,7 @@
      放在这个模块里做，是为了不动 sp-panels.js（静态检查有基线，
      在那个文件里加分支会多出几条误报）。 */
   function decoratePanel() {
-    var item = document.querySelector('#specialScreen .spItem[data-item="model"]');
+    var item = document.querySelector('#spContent .spItem[data-item="model"]');
     if (!item) return;
     var btns = item.querySelectorAll(".spPanelBtn");
     if (!btns || btns.length < 2) return;
@@ -213,7 +213,7 @@
   }
 
   function hookRow() {
-    var item = document.querySelector('#specialScreen .spItem[data-item="model"]');
+    var item = document.querySelector('#spContent .spItem[data-item="model"]');
     if (!item) return;
     var head = item.querySelector(".spHead");
     if (head && !head.dataset.modHook) {

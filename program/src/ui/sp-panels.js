@@ -168,7 +168,7 @@
     }
 
     function renderResourceStatus(files) {
-      var items = document.querySelectorAll("#specialScreen .spItem");
+      var items = document.querySelectorAll("#spContent .spItem");
       for (var i = 0; i < items.length; i++) {
         var item = items[i];
         var kind = item.dataset.item;
@@ -205,7 +205,7 @@
 
     /* 同一时间只开一个：开新的先把别的收起来（箭头跟着转回去） */
     function closePanels(except) {
-      var open = document.querySelectorAll("#specialScreen .spItem.open");
+      var open = document.querySelectorAll("#spContent .spItem.open");
       for (var i = 0; i < open.length; i++) {
         if (open[i] === except) continue;
         open[i].classList.remove("open");
@@ -238,7 +238,7 @@
     }
 
     function bindFrames() {
-      var items = document.querySelectorAll("#specialScreen .spItem");
+      var items = document.querySelectorAll("#spContent .spItem");
       for (var i = 0; i < items.length; i++) {
         (function (item) {
           var head = item.querySelector(".spHead");

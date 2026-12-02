@@ -39,6 +39,8 @@ var CT, CT2;
   function close() {
     var s = byId("optScreen");
     if (!s) return;
+    /* 顺手收起 OPTION 3 里可能还开着的下拉面板 / 角色切换浮层 / 模型对话框 */
+    if (window.__spLeave) { try { window.__spLeave(); } catch (e) {} }
     s.classList.remove("show");
     window.__optOpen = false;
   }
@@ -55,14 +57,21 @@ var CT, CT2;
 
   function refreshTabs() {
     for (var i = 1; i <= 3; i++) setTab(i, i === current ? "on" : "off");
-    // 内容区目前只做了 OPTION 1，其余两页留空
+    /* OPTION 1/2 是烤死的控件底板；OPTION 3 的内容是特别模式那两栏
+       （special.js 的 __spEnter / __spLeave，样式在 special.css）。
+       必须在 display 切到 block 之后再让 special 排版，否则滑条量不到宽度。 */
     var c1 = document.getElementById("optContent");
     var c2 = document.getElementById("optContent2");
     var c3 = document.getElementById("optContent3");
     if (c1) c1.style.display = (current === 1) ? "block" : "none";
     if (c2) c2.style.display = (current === 2) ? "block" : "none";
     if (c3) c3.style.display = (current === 3) ? "block" : "none";
-    if (current === 3 && window.__uiTextScan && c3) window.__uiTextScan(c3);
+    if (current === 3) {
+      if (window.__spEnter) window.__spEnter();
+      else if (window.__uiTextScan && c3) window.__uiTextScan(c3);
+    } else if (window.__spLeave) {
+      window.__spLeave();
+    }
   }
 
   var tabsBound = false;

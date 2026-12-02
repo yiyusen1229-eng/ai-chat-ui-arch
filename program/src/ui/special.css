@@ -6,34 +6,42 @@
  * 滑条图 / 恢复默认按钮图由 tools/make_special_ui.py 从解包素材生成到
  * res/assets/ui/special/；底框直接用 sys_04100 的四帧图集。
  *
- * 坐标都是 800x450 舞台坐标。字体大小会被当成字模图的高度。
+ * 2026-12-02：内容搬进「系统设置 → OPTION 3」（index.html 的 #optContent3 > #spContent），
+ * 独立的特别模式界面 #specialScreen 保留但已清空；这里只剩内容，
+ * 坐标原点变成 OPTION 3 内容区左上角（645.27 × 292.45），不再是整块 800×450 舞台。
+ * 左栏 300 宽 / 右栏 260 宽沿用了原来的列宽，实测两栏约 250 / 232 高，装得下内容区；
+ * 下拉面板展开再多约 44px，也还在 292 以内（ui_probe 读过矩形）。
  */
-#specialScreen .spCol {
+#spContent.spRoot {
   position: absolute;
-  top: 124px;
+  inset: 0;
 }
-#specialScreen .spLeft {
-  left: 90px;
+#spContent .spCol {
+  position: absolute;
+  top: 10px;
+}
+#spContent .spLeft {
+  left: 11px;
   width: 300px;
 }
-#specialScreen .spRight {
-  left: 460px;
+#spContent .spRight {
+  left: 381px;
   width: 260px;
 }
 
 /* ---------- 分区标题 ---------- */
-#specialScreen .spTitle {
+#spContent .spTitle {
   font-size: 15px;
   color: #eaf7ff;
   margin: 0 0 16px 0;
 }
 /* 第二个分区（每轮消耗参考）和上面隔开一点 */
-#specialScreen .spSet + .spTitle {
+#spContent .spSet + .spTitle {
   margin-top: 10px;
 }
 
 /* ---------- 恢复默认设置（sys_03030 的三帧，已经裁掉左边的 DEFAULT 字样） ---------- */
-#specialScreen .spReset {
+#spContent .spReset {
   position: absolute;
   left: 74px;
   top: 1px;
@@ -42,20 +50,20 @@
   cursor: pointer;
   background: url("assets/ui/special/reset_btn.png") 0 0 / 100% 300% no-repeat;
 }
-#specialScreen .spReset:hover {
+#spContent .spReset:hover {
   background-position: 0 50%;
 }
-#specialScreen .spReset:active {
+#spContent .spReset:active {
   background-position: 0 100%;
 }
 
 /* ---------- 一行：左边标签，右边读数 ---------- */
-#specialScreen .spLine {
+#spContent .spLine {
   position: relative;
   height: 13px;
   margin: 0 0 4px 0;
 }
-#specialScreen .spLabel {
+#spContent .spLabel {
   position: absolute;
   left: 0;
   top: 0;
@@ -63,7 +71,7 @@
   color: #cfe9f7;
   white-space: nowrap;
 }
-#specialScreen .spVal {
+#spContent .spVal {
   position: absolute;
   right: 0;
   top: 0;
@@ -77,26 +85,26 @@
 }
 
 /* ---------- 滑条 ---------- */
-#specialScreen .spSet {
+#spContent .spSet {
   margin: 0 0 5px 0;
 }
-#specialScreen .spSlider {
+#spContent .spSlider {
   position: relative;
   height: 14px;
   cursor: pointer;
 }
-#specialScreen .spTrack {
+#spContent .spTrack {
   position: absolute;
   left: 0; right: 0; top: 0;
   height: 14px;
   background: url("assets/ui/special/slider_track.png") 0 0 / 100% 100% no-repeat;
   pointer-events: none;
 }
-#specialScreen .spSlider:hover .spTrack,
-#specialScreen .spSlider.dragging .spTrack {
+#spContent .spSlider:hover .spTrack,
+#spContent .spSlider.dragging .spTrack {
   background-image: url("assets/ui/special/slider_track_hover.png");
 }
-#specialScreen .spKnob {
+#spContent .spKnob {
   position: absolute;
   top: 2px;
   width: 10px;
@@ -107,17 +115,17 @@
 }
 
 /* ---------- 每轮消耗参考（只读） ---------- */
-#specialScreen .spStat {
+#spContent .spStat {
   margin-bottom: 6px;
 }
 
 /* ---------- 角色：名称输入 + 保存 ---------- */
-#specialScreen .spNameRow {
+#spContent .spNameRow {
   display: flex;
   gap: 6px;
   margin: 0 0 10px 0;
 }
-#specialScreen .spInput {
+#spContent .spInput {
   flex: 1 1 auto;
   min-width: 0;
   height: 18px;
@@ -129,11 +137,11 @@
   border-radius: 2px;
   outline: none;
 }
-#specialScreen .spInput:focus {
+#spContent .spInput:focus {
   border-color: rgba(170, 240, 255, .85);
 }
 /* 名字平时是字模；点一下才换成输入框，保存后又变回字模 */
-#specialScreen .spNameView {
+#spContent .spNameView {
   flex: 1 1 auto;
   min-width: 0;
   height: 18px;
@@ -147,12 +155,12 @@
   border-radius: 2px;
   cursor: text;
 }
-#specialScreen .spNameView img {
+#spContent .spNameView img {
   height: 12px;
   width: auto;
 }
 /* 保存按钮：和对话框的发送按钮同一套三帧图（btn_3state），文字用烤好的 sp_save_btn */
-#specialScreen .spSave {
+#spContent .spSave {
   flex: 0 0 auto;
   width: 54px;
   height: 18px;
@@ -163,16 +171,16 @@
   font-size: 9px;
   background: url("assets/ui/btn_3state.png") 0 0 / 100% 300% no-repeat;
 }
-#specialScreen .spSave:active {
+#spContent .spSave:active {
   background-position: 0 50%;
 }
-#specialScreen .spSave.released {
+#spContent .spSave.released {
   background-position: 0 100%;
 }
 
 /* 已保存 / 换角色提示：绝对定位在标题行和「角色名称」之间的空档里，
    出现时不挤压下面的控件，也不压在「切换角色 / 新建角色」两个按钮上 */
-#specialScreen .spSaved {
+#spContent .spSaved {
   position: absolute;
   right: 0;
   top: 18px;
@@ -180,16 +188,16 @@
   opacity: 0;
   transition: opacity .18s ease;
 }
-#specialScreen .spSaved.on {
+#spContent .spSaved.on {
   opacity: 1;
 }
 
 /* ---------- 角色配置项：底框当框头，点一下往下滑出两个按钮 ---------- */
-#specialScreen .spItem {
+#spContent .spItem {
   position: relative;
   margin: 0 0 6px 0;
 }
-#specialScreen .spHead {
+#spContent .spHead {
   position: relative;
   height: 20px;
   display: flex;
@@ -197,11 +205,11 @@
   cursor: pointer;
   outline: none;
 }
-#specialScreen .spFrame {
+#spContent .spFrame {
   position: absolute;
   inset: 0;
 }
-#specialScreen .spItemLabel {
+#spContent .spItemLabel {
   position: relative;
   margin-left: 24px;
   font-size: 12px;
@@ -213,7 +221,7 @@
 }
 /* 三角箭头：从底框上抠出来单独一张（tools/make_special_ui.py），
    位置按它在原底框里的百分比定；点开时顺时针转 90°，尖端朝下 */
-#specialScreen .spArrow {
+#spContent .spArrow {
   position: absolute;
   left: 5.5%;          /* 原位 x 22/400 */
   top: 28.125%;        /* 原位 y 9/32 */
@@ -223,13 +231,13 @@
   transition: transform .2s ease;
   pointer-events: none;
 }
-#specialScreen .spItem.open .spArrow {
+#spContent .spItem.open .spArrow {
   transform: rotate(90deg);
 }
 /* 下拉面板：max-height 0 → 48，看起来就是从框里滑出来。
    上下 padding 只在打开时加：box-sizing 也夹不住 padding/边框，
    关着的时候留着会白占 10px，把下面的框顶开 */
-#specialScreen .spPanel {
+#spContent .spPanel {
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
@@ -245,19 +253,19 @@
   transition: max-height .22s ease, opacity .16s ease,
               transform .22s ease, padding .22s ease;
 }
-#specialScreen .spItem.open .spPanel {
+#spContent .spItem.open .spPanel {
   padding-top: 5px;
   padding-bottom: 5px;
   max-height: 48px;
   opacity: 1;
   transform: none;
 }
-#specialScreen .spPanelBtns {
+#spContent .spPanelBtns {
   display: flex;
   gap: 8px;
 }
 /* 面板底部那行「当前用的是哪个文件」—— 免得以为导入目录就是程序读取的位置 */
-#specialScreen .spPanelNow {
+#spContent .spPanelNow {
   height: 11px;
   overflow: hidden;
   white-space: nowrap;
@@ -266,7 +274,7 @@
   line-height: 1;
 }
 /* 面板里的按钮：和「保存」同一套三帧图，文字是烤好的 sp_btn_import / sp_btn_open */
-#specialScreen .spPanelBtn {
+#spContent .spPanelBtn {
   width: 106px;
   height: 20px;
   padding: 0;
@@ -274,13 +282,13 @@
   cursor: pointer;
   background: url("assets/ui/btn_3state.png") 0 0 / 100% 300% no-repeat;
 }
-#specialScreen .spPanelBtn:hover {
+#spContent .spPanelBtn:hover {
   background-position: 0 50%;
 }
-#specialScreen .spPanelBtn:active {
+#spContent .spPanelBtn:active {
   background-position: 0 100%;
 }
-#specialScreen .spPanelBtn img {
+#spContent .spPanelBtn img {
   height: 10px;
   width: auto;
   display: block;
@@ -288,8 +296,8 @@
   pointer-events: none;
 }
 
-#specialScreen .spFrameBase,
-#specialScreen .spFrameHover {
+#spContent .spFrameBase,
+#spContent .spFrameHover {
   position: absolute;
   inset: 0;
   background-image: url("assets/ui/special/item_frame.png");
@@ -298,26 +306,26 @@
   pointer-events: none;
 }
 /* 第 3 帧：常态 */
-#specialScreen .spFrameBase {
+#spContent .spFrameBase {
   background-position: 0 66.667%;
 }
 /* 第 4 帧：悬停黄框 / 按下时也保留 */
-#specialScreen .spFrameHover {
+#spContent .spFrameHover {
   background-position: 0 100%;
   opacity: 0;
 }
-#specialScreen .spHead:hover .spFrameHover,
-#specialScreen .spHead.down .spFrameHover {
+#spContent .spHead:hover .spFrameHover,
+#spContent .spHead.down .spFrameHover {
   opacity: 1;
 }
 /* 按下：第 2 帧换到最上面（黄框仍是上面那层） */
-#specialScreen .spHead.down .spFrameBase {
+#spContent .spHead.down .spFrameBase {
   background-position: 0 33.333%;
 }
 
 /* ---------- 固定字模图（tools/bake_ui_text.py 烤的 sp_*.png） ----------
    标题 15px，正文/读数 12px；数字和 ¥ . 用已有的 cost_* 素材，字母 token 用 cost_token */
-#specialScreen .spTitle img {
+#spContent .spTitle img {
   height: 15px;
   width: auto;
   display: block;
@@ -325,20 +333,20 @@
 
 /* ---------- 「配置角色」标题右边：切换角色 / 新建角色 ----------
    底板直接用对话界面发送按钮的三态图（btn_3state.png，100% 300%） */
-#specialScreen .spTitleRow {
+#spContent .spTitleRow {
   display: flex;
   align-items: center;
   justify-content: space-between;
   margin: 0 0 16px 0;
 }
-#specialScreen .spTitleRow .spTitle {
+#spContent .spTitleRow .spTitle {
   margin: 0;
 }
-#specialScreen .spRoleBtns {
+#spContent .spRoleBtns {
   display: flex;
   gap: 5px;
 }
-#specialScreen .spRoleBtn {
+#spContent .spRoleBtn {
   position: relative;
   width: 46px;
   height: 15px;
@@ -357,7 +365,7 @@
   color: #f4fcff;
   text-shadow: 0 1px 2px rgba(0, 18, 36, .95);
 }
-#specialScreen .spRoleBtn::before {
+#spContent .spRoleBtn::before {
   content: "";
   position: absolute;
   inset: 0;
@@ -366,37 +374,37 @@
   opacity: var(--ui-alpha, 1);
   pointer-events: none;
 }
-#specialScreen .spRoleBtn:active::before {
+#spContent .spRoleBtn:active::before {
   background-position: 0 50%;
 }
-#specialScreen .spRoleBtn:hover {
+#spContent .spRoleBtn:hover {
   filter: brightness(1.18);
 }
-#specialScreen .spRoleBtn img {
+#spContent .spRoleBtn img {
   height: 8.5px;
   width: auto;
   display: block;
   pointer-events: none;
 }
-#specialScreen .spLabel img,
-#specialScreen .spVal img,
-#specialScreen .spItemLabel img,
-#specialScreen .spSaved img {
+#spContent .spLabel img,
+#spContent .spVal img,
+#spContent .spItemLabel img,
+#spContent .spSaved img {
   height: 12px;
   width: auto;
   vertical-align: middle;
 }
 /* 「每轮 token 预估：」= sp_turn_pre + cost_token + sp_turn_post */
-#specialScreen .spTok {
+#spContent .spTok {
   height: 15px;
   margin: 0 3px;
 }
 /* 读数里数字之间的空隙用 span 表示 */
-#specialScreen .spGap {
+#spContent .spGap {
   display: inline-block;
   width: 4px;
 }
-#specialScreen .spSave img {
+#spContent .spSave img {
   height: 9px;
   width: auto;
   display: block;
@@ -406,27 +414,30 @@
 /* ---------- 读数：数字用 cost_* 素材，符号是 sp_* ----------
    cost_* 的字身只占画布的 62.5%，sp_* 占 87.5%，所以数字要放得比符号大一点，
    两者看起来才一样高（布局那几条已经并进上面 .spVal 的规则里） */
-#specialScreen .spVal img {
+#spContent .spVal img {
   height: 16px;
   width: auto;
 }
-#specialScreen .spVal img.sym {
+#spContent .spVal img.sym {
   height: 12px;
 }
 
-/* ---------- 角色切换面板 ---------- */
-#specialScreen .spCharPick {
-  position: absolute; inset: 0; z-index: 400;
+/* ---------- 角色切换面板 ----------
+   内容区搬进 OPTION 3 之后，这个浮层仍要盖住整个舞台（不是只盖 645×292 的内容区），
+   否则设置页的标签还能点到。position:fixed 的包含块是带 transform 的 #stage，
+   所以它铺满的就是 800×450 舞台。 */
+#spContent .spCharPick {
+  position: fixed; inset: 0; z-index: 400;
   display: none; align-items: center; justify-content: center;
   background: rgba(0, 6, 14, .58);
 }
-#specialScreen .spCharPick.show { display: flex; }
+#spContent .spCharPick.show { display: flex; }
 /* 标题在框外；列表在框内滚动；取消也在框外，避免压住边框花纹 */
-#specialScreen .spcpWrap {
+#spContent .spcpWrap {
   display: flex; flex-direction: column; align-items: center;
   width: 400px; max-height: 84vh;
 }
-#specialScreen .spcpBox {
+#spContent .spcpBox {
   position: relative;
   width: 100%; aspect-ratio: 544 / 216; box-sizing: border-box;
   display: flex; flex-direction: column; overflow: hidden;
@@ -435,31 +446,31 @@
   padding: 32px 41px 29px;
   color: #eaf7ff; font-family: "Microsoft YaHei", "Droid Sans Fallback", sans-serif;
 }
-#specialScreen .spcpTitle {
+#spContent .spcpTitle {
   display: block; height: 14px; width: auto;
   margin: 0 auto 6px;
   filter: drop-shadow(0 1px 2px rgba(0,0,0,.8));
 }
 /* 导出模式下标题换成动态文字（「选择要导出的角色」），由 sp-char.js 用字模渲染。
    字号 14px = 字模高度，和烤好的「切换角色」标题（14px）一样高 */
-#specialScreen .spcpTitleText {
+#spContent .spcpTitleText {
   font-size: 14px;
 }
-#specialScreen .spcpTitleText img {
+#spContent .spcpTitleText img {
   height: 14px; width: auto; display: block; margin: 0 auto;
 }
-#specialScreen .spcpList {
+#spContent .spcpList {
   display: flex; flex-direction: column; gap: 4px; align-items: center;
   justify-content: safe center;   /* 少角色时居中，多角色时从顶部开始滚 */
   flex: 1 1 auto; min-height: 0; padding: 2px 4px;
   overflow-y: auto; overflow-x: hidden;
   scrollbar-width: thin; scrollbar-color: rgba(120,210,255,.55) rgba(8,40,64,.35);
 }
-#specialScreen .spcpList::-webkit-scrollbar { width: 5px; }
-#specialScreen .spcpList::-webkit-scrollbar-track { background: rgba(8,40,64,.35); border-radius: 3px; }
-#specialScreen .spcpList::-webkit-scrollbar-thumb { background: rgba(120,210,255,.55); border-radius: 3px; }
-#specialScreen .spcpList::-webkit-scrollbar-thumb:hover { background: rgba(150,230,255,.75); }
-#specialScreen .spcpItem {
+#spContent .spcpList::-webkit-scrollbar { width: 5px; }
+#spContent .spcpList::-webkit-scrollbar-track { background: rgba(8,40,64,.35); border-radius: 3px; }
+#spContent .spcpList::-webkit-scrollbar-thumb { background: rgba(120,210,255,.55); border-radius: 3px; }
+#spContent .spcpList::-webkit-scrollbar-thumb:hover { background: rgba(150,230,255,.75); }
+#spContent .spcpItem {
   position: relative;
   flex: 0 0 auto;             /* 不许被压扁：装不下就滚动 */
   /* 原版条目底板 sys_00110：烘成三段（左右帽 + 中间段），
@@ -478,32 +489,32 @@
   display: flex; align-items: center; justify-content: center;
   appearance: none; -webkit-appearance: none;
 }
-#specialScreen .spcpItem:hover {
+#spContent .spcpItem:hover {
   filter: brightness(1.15) drop-shadow(0 0 6px rgba(120,225,255,.5));
 }
-#specialScreen .spcpItem:not(.active) { opacity: .62; }
-#specialScreen .spcpItem:not(.active):hover { opacity: 1; }
-#specialScreen .spcpItem.active {
+#spContent .spcpItem:not(.active) { opacity: .62; }
+#spContent .spcpItem:not(.active):hover { opacity: 1; }
+#spContent .spcpItem.active {
   filter: brightness(1.22) drop-shadow(0 0 9px rgba(135,235,255,.8));
 }
-#specialScreen .spcpName {
+#spContent .spcpName {
   font-size: 13px; line-height: 1; letter-spacing: 2px;
   color: #f2fcff; text-shadow: 0 1px 3px rgba(0,12,24,.95);
 }
-#specialScreen .spcpName img { height: 13px; width: auto; display: block; pointer-events: none; }
-#specialScreen .spcpMsg {
+#spContent .spcpName img { height: 13px; width: auto; display: block; pointer-events: none; }
+#spContent .spcpMsg {
   height: 32px; display: flex; align-items: center; justify-content: center;
   color: #bfe6f7; font-size: 11px;
 }
-#specialScreen .spcpCancel {
+#spContent .spcpCancel {
   margin: 10px auto 0;
   width: 76px; height: 18px; padding: 0; box-sizing: border-box;
   background: url("assets/ui/btn_3state.png") 0 0 / 100% 300% no-repeat;
   border: 0; cursor: pointer; isolation: isolate; display: block;
 }
-#specialScreen .spcpCancel:active { background-position: 0 50%; }
-#specialScreen .spcpCancel:hover { filter: brightness(1.12); }
-#specialScreen .spcpCancel img {
+#spContent .spcpCancel:active { background-position: 0 50%; }
+#spContent .spcpCancel:hover { filter: brightness(1.12); }
+#spContent .spcpCancel img {
   height: 8px; width: auto; display: block; margin: 0 auto; pointer-events: none;
 }
 
@@ -581,7 +592,7 @@
 #thinkBtn:hover::before { background-position: 0 50%; }
 #sendBtn:active::before,
 #thinkBtn:active::before { background-position: 0 100%; }
-#specialScreen .spSave:hover { background-position: 0 50%; }
-#specialScreen .spSave:active { background-position: 0 100%; }
-#specialScreen .spRoleBtn:hover::before { background-position: 0 50%; }
-#specialScreen .spRoleBtn:active::before { background-position: 0 100%; }
+#spContent .spSave:hover { background-position: 0 50%; }
+#spContent .spSave:active { background-position: 0 100%; }
+#spContent .spRoleBtn:hover::before { background-position: 0 50%; }
+#spContent .spRoleBtn:active::before { background-position: 0 100%; }

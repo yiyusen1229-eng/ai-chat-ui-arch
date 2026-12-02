@@ -48,11 +48,16 @@
     box = null;
   }
 
-  /* 每项对应去哪儿改：opt=设置页 / special=特别模式 / asset=素材检查 */
+  /* 每项对应去哪儿改：opt=设置页 / special=设置页的 OPTION 3（特别模式内容）/ asset=素材检查 */
   function goto(fix) {
     try {
-      if (fix === "opt" && window.WA2 && WA2.screens) { WA2.screens.show("opt"); return; }
-      if (fix === "special" && window.WA2 && WA2.screens) { WA2.screens.show("special"); return; }
+      if (fix === "opt" && window.__openOptions) { window.__openOptions(); return; }
+      if (fix === "special") {
+        /* 特别模式的配置内容现在在设置页 OPTION 3（特别模式界面本身已清空） */
+        if (window.__openOptions) window.__openOptions();
+        if (window.__optTab) window.__optTab(3);
+        return;
+      }
       if (fix === "asset") {
         close();
         if (window.__openAssetWizard) window.__openAssetWizard();

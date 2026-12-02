@@ -132,7 +132,18 @@ STEPS = [
 })()
 """, 1400),
 
-    # 特别模式
+    # 特别模式的配置内容（在设置页 OPTION 3 的 #spContent 里）
+    ("option3", """
+(function(){
+  window.__snapPrep();
+  try { window.__closeScreens && window.__closeScreens(); } catch (e) {}
+  if (window.__openOptions) window.__openOptions();
+  if (window.__optTab) window.__optTab(3);
+  return true;
+})()
+""", 1400),
+
+    # 特别模式界面（2026-12-02 起只剩外壳，内容已移到 OPTION 3）
     ("special", """
 (function(){
   window.__snapPrep();

@@ -73,7 +73,7 @@
     var foot = el("div", "text-align:right;margin-top:6px;");
     var rescan = el("button", S_BTN, "重新扫描");
     rescan.onclick = function () { load(true); };
-    var skip = el("button", S_BTN, "跳过（以后在特别模式里补）");
+    var skip = el("button", S_BTN, "跳过（以后在「设置 → OPTION 3」里补）");
     skip.onclick = close;
     var ok = el("button", S_BTN, "关闭");
     ok.onclick = close;

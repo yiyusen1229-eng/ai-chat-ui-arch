@@ -59,7 +59,7 @@
     if (st.text) {
       stand.appendChild(el("div", "", st.text));
     } else {
-      stand.appendChild(el("div", "memEmpty", "还没有常驻记忆书，可以在「特别模式 → 记忆书」导入。"));
+      stand.appendChild(el("div", "memEmpty", "还没有常驻记忆书，可以在「设置 → OPTION 3 → 记忆书」导入。"));
     }
     if (st.hint) stand.appendChild(el("div", "memEmpty", st.hint));
 
