@@ -27,6 +27,8 @@ def main():
     info = GA.build("--force" in sys.argv)
     print(json.dumps(info, ensure_ascii=False))
     print("图集:", GA.atlas_path(), "索引:", GA.index_path())
+    print("补丁字模来源:", info.get("assets") or "(没找到 assets/subfont.tga，纯雅黑)",
+          "覆盖", info.get("patch_coverage", 0), "字")
     for p in (GA.atlas_path(), GA.index_path()):
         if os.path.isfile(p):
             print("  %s  %.1f KB" % (os.path.basename(p), os.path.getsize(p) / 1024.0))

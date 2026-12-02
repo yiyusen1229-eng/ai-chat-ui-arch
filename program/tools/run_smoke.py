@@ -133,7 +133,7 @@ STEPS = [
     ("核心", "热重载轮询前端 18 项", "node", ["tools/test_hotreload.js"], 120),
     ("核心", "剧情重演前端 53 项", "node", ["tools/test_replay.js"], 120),
     ("核心", "逐字拼字布局 18 项", "node", ["tools/test_glyphs.js"], 60),
-    ("核心", "字模图集 12 项", "py", ["tools/test_glyph_atlas.py"], 180),
+    ("核心", "字模图集 15 项", "py", ["tools/test_glyph_atlas.py"], 180),
     ("边界", "长会话 / 缓存满 / 素材缺失", "py", ["tools/test_boundary.py"], 180),
     ("降级", "语音·场景·检索·阶段降级", "py", ["tools/test_degrade.py"], 180),
     ("静态", "后端语法 36 文件", "py", ["tools/test_py_syntax.py"], 120),

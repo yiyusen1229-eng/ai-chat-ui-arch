@@ -21,7 +21,7 @@ import time
 
 import datadir
 
-VERSION = 1
+VERSION = 2          # v2：按运行时 assets 找补丁字模（subfont.tga），不再全用雅黑
 CELL = 32          # FONT_OCCUPATION：28 + 2*2
 COLS = 64
 MAX_CHARS = 5000   # 图集上限；超了就按语料里的出现频率留最常见的
@@ -30,7 +30,8 @@ TIGHT_ADVANCE = 16 # 半角紧凑步进（sub_render.TIGHT_ADVANCE）
 STROKE = 2
 
 _LOCK = threading.Lock()
-_INFO = {"state": "idle", "count": 0, "built_at": 0, "error": ""}
+_INFO = {"state": "idle", "count": 0, "built_at": 0, "error": "",
+         "patch_coverage": 0, "assets": ""}
 
 # 必须有的字符（标点/符号/假名/ASCII），不管语料里有没有
 _MUST = (
@@ -149,16 +150,70 @@ def charset():
     return out, freq
 
 
-# ---------------------------------------------------------------- 构建 / 检查
+# ---------------------------------------------------------------- 补丁字模来源
+def _asset_dirs():
+    """按优先级找运行时的 assets 目录（里面有 subfont.tga 的那一份）。
+
+    关键坑：`sub_render.ASSETS` 是「sub_render.py 所在目录/assets」。
+    程序运行时 main.py 在 `program/build_env`，那里有 assets/subfont.tga（891 字，原版字形）；
+    但离线生成工具从 `program/src` 导入，src 下没有 assets → 会全用微软雅黑，字体变方正。
+    所以图集必须显式按**运行时数据根**去找 assets，而不是信模块自己的 BASE。
+    """
+    cands = [
+        os.path.join(datadir.root(), "assets"),                    # dev: program/build_env/assets
+        os.path.join(datadir.program_dir(), "assets"),             # 打包版程序目录
+        os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets"),
+        os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "assets"),
+        os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "build_env", "assets"),
+    ]
+    out, seen = [], set()
+    for d in cands:
+        d = os.path.normpath(d)
+        k = os.path.normcase(d)
+        if k in seen:
+            continue
+        seen.add(k)
+        if os.path.isfile(os.path.join(d, "subfont.tga")):
+            out.append(d)
+    return out
+
+
+def _prepare_patch():
+    """让 sub_render 从运行时的 assets 重新加载补丁字模，返回 (目录, 覆盖字数, 签名)。"""
+    import sub_render as SR
+    for d in _asset_dirs():
+        try:
+            SR.ASSETS = d
+            SR._ATLASES = None
+            SR._CHARMAP = None
+            SR._load_atlas()
+            cov = SR.atlas_coverage()
+            if cov <= 0:
+                continue
+            sig = "%d|%d|%d|%d|%d" % (
+                cov,
+                os.path.getsize(os.path.join(d, "subfont.tga")),
+                int(os.path.getmtime(os.path.join(d, "subfont.tga"))),
+                os.path.getsize(os.path.join(d, "subfont_charset.json")),
+                int(os.path.getmtime(os.path.join(d, "subfont_charset.json"))))
+            return d, cov, sig
+        except Exception:
+            continue
+    # 一个都没有：按纯雅黑生成（老行为），签名记 0
+    SR._ATLASES = None
+    SR._CHARMAP = None
+    return "", 0, "0||"
+
+
 def _cell_for(ch, font, atlas_hit):
     from PIL import Image, ImageDraw
     import sub_render as SR
     if atlas_hit:
         try:
-            src, idx = atlas_hit
+            src, ci = atlas_hit
             atlases = SR._ATLASES or []
             atlas, cols = atlases[src]
-            return SR._cell(idx, cols, atlas)
+            return SR._cell(ci, cols, atlas)
         except Exception:
             pass
     cell = Image.new("RGBA", (CELL, CELL), (0, 0, 0, 0))
@@ -169,16 +224,23 @@ def _cell_for(ch, font, atlas_hit):
 
 
 def build(force=False):
-    """生成图集 + 索引；已存在且版本/字体签名一致就直接复用。"""
+    """生成图集 + 索引；已存在且版本/字体/补丁字模签名一致就直接复用。"""
     with _LOCK:
         try:
             want = {"version": VERSION, "font_sig": _font_sig()}
+            assets, patch_cov, patch_sig = _prepare_patch()
+            want["patch_sig"] = patch_sig
+            want["patch_coverage"] = patch_cov
             if not force and os.path.isfile(index_path()) and os.path.isfile(atlas_path()):
                 try:
                     old = json.load(open(index_path(), encoding="utf-8"))
-                    if old.get("version") == want["version"] and old.get("font_sig") == want["font_sig"]:
+                    if (old.get("version") == want["version"] and
+                            old.get("font_sig") == want["font_sig"] and
+                            old.get("patch_sig") == want["patch_sig"]):
                         _INFO.update(state="ready", count=old.get("count", 0),
-                                     built_at=old.get("built_at", 0), error="")
+                                     built_at=old.get("built_at", 0), error="",
+                                     patch_coverage=old.get("patch_coverage", 0),
+                                     assets=os.path.basename(assets) if assets else "")
                         return _INFO
                 except Exception:
                     pass
@@ -186,7 +248,6 @@ def build(force=False):
             t0 = time.time()
             from PIL import Image, ImageDraw, ImageFont  # noqa: F401
             import sub_render as SR
-            SR._load_atlas()
             hit_map = dict(SR._CHARMAP or {})
             try:
                 font = ImageFont.truetype(SR.STRICT_FONT, SR.STRICT_SIZE)
@@ -215,6 +276,9 @@ def build(force=False):
                 "tight_advance": TIGHT_ADVANCE,
                 "stroke": STROKE,
                 "font_sig": want["font_sig"],
+                "patch_coverage": patch_cov,
+                "patch_sig": patch_sig,
+                "assets": os.path.basename(assets) if assets else "",
                 "built_at": int(time.time()),
                 "chars": chars,
             }
@@ -222,11 +286,14 @@ def build(force=False):
             with open(tmp2, "w", encoding="utf-8") as f:
                 json.dump(idx, f, ensure_ascii=False, separators=(",", ":"))
             os.replace(tmp2, index_path())
-            _INFO.update(state="ready", count=n, built_at=idx["built_at"], error="")
+            _INFO.update(state="ready", count=n, built_at=idx["built_at"], error="",
+                         patch_coverage=patch_cov,
+                         assets=os.path.basename(assets) if assets else "")
             try:
                 import applog
-                applog.log("字模图集：%d 字 / %.1f MB / %.1fs"
-                           % (n, os.path.getsize(atlas_path()) / 1048576.0, time.time() - t0), "GLYPH")
+                applog.log("字模图集：%d 字 / %.1f MB / %.1fs（补丁字模 %d 字，assets=%s）"
+                           % (n, os.path.getsize(atlas_path()) / 1048576.0, time.time() - t0,
+                              patch_cov, assets or "-"), "GLYPH")
             except Exception:
                 pass
             return _INFO

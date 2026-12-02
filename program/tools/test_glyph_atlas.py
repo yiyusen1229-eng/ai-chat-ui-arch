@@ -99,6 +99,37 @@ def main():
     check("索引 < 200 KB", os.path.getsize(idx_path) < 200 * 1024,
           os.path.getsize(idx_path))
 
+    # ---- 字形来源：必须用运行时 assets 里的补丁字模（subfont.tga），不是纯雅黑 ----
+    check("索引带补丁字模签名（version>=2）",
+          int(idx.get("version") or 0) >= 2 and "patch_sig" in idx,
+          (idx.get("version"), "patch_sig" in idx))
+    assets, patch_cov, _sig = GA._prepare_patch()
+    check("索引 patch_coverage 与当前运行时 assets 一致",
+          int(idx.get("patch_coverage") or 0) == patch_cov,
+          (idx.get("patch_coverage"), patch_cov))
+    if patch_cov > 0:
+        import sub_render as SR
+        import json as _json
+        from PIL import Image as _Image, ImageChops as _IC
+        atlas_img = _Image.open(atlas_path).convert("RGBA")
+        pick = "和" if "和" in have else next(iter(SR._CHARMAP))
+        i = chars.index(pick)
+        cell = atlas_img.crop(((i % 64) * 32, (i // 64) * 32,
+                               (i % 64) * 32 + 32, (i // 64) * 32 + 32))
+        src, ci = SR._CHARMAP[pick]
+        aimg, cols = SR._ATLASES[src]
+        patch_cell = SR._cell(ci, cols, aimg)
+        a_diff = max(_IC.difference(cell.split()[3], patch_cell.split()[3]).getdata())
+        # 完全透明像素的 RGB 无意义（alpha 合成后会清零），只比可见像素的 RGB
+        rgb = _IC.difference(cell.convert("RGB"), patch_cell.convert("RGB")).convert("L")
+        pa = patch_cell.split()[3]
+        vis = max((rgb.getpixel((x, y)) for y in range(32) for x in range(32)
+                   if pa.getpixel((x, y)) > 0), default=0)
+        check("图集格子来自补丁字模（alpha/RGB 逐像素一致）",
+              a_diff == 0 and vis == 0, (pick, a_diff, vis))
+    else:
+        check("（没有找到 assets/subfont.tga，字形来源检查跳过）", True)
+
     print()
     if FAILS:
         print("失败 %d 项：%s" % (len(FAILS), "、".join(FAILS)))
