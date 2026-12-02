@@ -139,19 +139,24 @@
     return [text, opt.perLine || "", opt.maxW || "", opt.tight ? 1 : 0, opt.color || ""].join("\u0001");
   }
 
-  /* 核心出口：返回 Promise<HTMLImageElement|null>；null = 调用方回退 /api/text */
+  /* 核心出口：返回 Promise<HTMLImageElement|null>；null = 调用方回退 /api/text
+     ⚠ 缓存里必须存 **dataURL 字符串**，不能存 Image 节点：回想里「和纱」会出现上千次，
+     同一个 <img> 被 append 到新位置时会从旧位置**搬走**（appendChild 是移动语义），
+     表现就是滑到哪、哪的角色名消失。每次返回一个全新 Image。 */
   function glyphImage(text, opt) {
     opt = opt || {};
     return load().then(function (ok) {
       if (!ok) return null;
       var key = cacheKey(text, opt);
       var hit = state.cache[key];
-      if (hit) { state.stat.hit++; return hit; }
+      if (hit) {
+        state.stat.hit++;
+        return _loadImage(hit).catch(function () { return null; });
+      }
       var cv = draw(text, opt);
       if (!cv) return null;
       var url;
       try { url = cv.toDataURL("image/png"); } catch (e) { return null; }
-      var p = _loadImage(url).catch(function () { return null; });
       state.stat.built++;
       if (state.cacheN >= state.cacheMax) {
         var ks = Object.keys(state.cache);
@@ -160,9 +165,9 @@
           state.cacheN--;
         }
       }
-      state.cache[key] = p;
+      state.cache[key] = url;
       state.cacheN++;
-      return p;
+      return _loadImage(url).catch(function () { return null; });
     }).catch(function () { return null; });
   }
 
