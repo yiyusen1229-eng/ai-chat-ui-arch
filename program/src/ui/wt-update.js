@@ -164,6 +164,13 @@
         if (p.ok === true) {
           state.updating = false;
           state.done = true;
+          if (p.uptodate) {
+            /* 本地就是最新（比如作者本机有未推送提交）：没动任何文件 */
+            setText(p.message || "已是最新版本");
+            var el3 = chip();
+            if (el3) { el3.classList.add("done"); el3.title = "没有需要更新的内容"; }
+            return;
+          }
           var newV = p.version || state.latest;
           if (state.portable) {
             /* 打包版：新包下好就退出，交给批处理替换并自动重开 */

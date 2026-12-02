@@ -249,7 +249,10 @@ def _run(tmp):
         updater.reset_progress()
         updater.apply(wait=True)
         pg3 = updater.progress()
-        check("有未推送提交 → 不更新", pg3.get("ok") is False, pg3)
+        # 保护开发者：本地有未推送提交、但远端没有新东西 → 什么都不动，报「已是最新」
+        check("有未推送提交但远端没新东西 → 不算失败", pg3.get("ok") is True, pg3)
+        check("这种情况标成「已是最新」", pg3.get("uptodate") is True, pg3)
+        check("进度消息写的是已是最新", "最新" in str(pg3.get("message") or ""), pg3)
         check("未推送的提交还在", os.path.exists(os.path.join(clone, "program", "src", "local_only.py")))
     else:
         print("  skip  git 模式（这台机器没装 git）")

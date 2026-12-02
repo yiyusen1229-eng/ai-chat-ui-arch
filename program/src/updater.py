@@ -252,14 +252,28 @@ def _apply_git():
         # 不用 --depth=1：浅克隆会切断历史，「本地有没有未推送提交」就判断不出来了
         subprocess.run([exe, "-C", ROOT, "fetch", "origin", "master"],
                        check=True, capture_output=True, timeout=300)
-        # 本地有没有没推上去的提交？有就不动它
+        # 本地和远端分叉到哪一步：ahead=本地有没推的提交，behind=远端有本地没有的
         try:
             ahead = int(_git_out(exe, "rev-list", "--count", "FETCH_HEAD..HEAD") or "0")
         except Exception:
             ahead = 0
+        try:
+            behind = int(_git_out(exe, "rev-list", "--count", "HEAD..FETCH_HEAD") or "0")
+        except Exception:
+            behind = 0
+        if ahead > 0 and behind == 0:
+            # 本地已经包含远端 master（自己就是更新源）：没有可拉的东西，别 reset，
+            # 也别当失败——以前这里直接拒绝，前端就显示「更新失败 → 打开下载页」，
+            # 作者本机（有未推送提交）每次点更新都白跳一趟下载页。
+            msg = "已是最新（本地领先 GitHub %d 个提交，没动任何文件）" % ahead
+            _set(stage="完成", percent=100, uptodate=True, message=msg)
+            return {"ok": True, "mode": "git", "version": _local_version(),
+                    "backup": dst, "uptodate": True, "message": msg}
         if ahead > 0:
-            _set(stage="停止", percent=100, message="本机有 %d 个未推送的提交，未更新" % ahead)
-            raise RuntimeError("本机有 %d 个未推送的提交，先推送再更新（或用 zip 安装版）" % ahead)
+            _set(stage="停止", percent=100,
+                 message="本机与远端分叉（未推送 %d / 落后 %d），未更新" % (ahead, behind))
+            raise RuntimeError("本机与远端分叉（未推送 %d / 落后 %d），先推送或手动合并再更新"
+                               % (ahead, behind))
         _set(stage="切换", percent=70, message="git reset --hard origin/master")
         subprocess.run([exe, "-C", ROOT, "reset", "--hard", "FETCH_HEAD"],
                        check=True, capture_output=True, timeout=120)
@@ -444,8 +458,9 @@ def apply(zip_url=None, wait=False):
     def run():
         try:
             res = _apply_git() if ok else _apply_zip(zip_url)
+            extra = {"uptodate": True} if res.get("uptodate") else {}
             _set(running=False, ok=True, version=res.get("version", ""),
-                 percent=100, message=res.get("message") or "完成")
+                 percent=100, message=res.get("message") or "完成", **extra)
         except Exception as e:
             _set(running=False, ok=False, error="%s: %s" % (type(e).__name__, e),
                  message="更新失败")
