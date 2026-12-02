@@ -105,6 +105,19 @@ html, body {
 
 #mainMenu button.last, #specialMenu button.last { margin-top:35.4px; }
 
+/* 特别模式子菜单：三张字图宽度不一样（电子小说 100 / Voice Drama 176 / 返回 52），
+   按钮统一做成和底框同宽（200px）、文字居中，并整体左移 62px ——
+   这样三条底框和主页四项的底框落在同一个 x，三个字也都在框里居中（不再左对齐参差） */
+#specialMenu button {
+  width:200px;
+  margin-left:-62px;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+}
+/* 悬停金字图是绝对定位的，要跟着一起居中（否则贴到框左边） */
+#specialMenu button .on { left:50%; transform:translateX(-50%); }
+
 /* Title Menu：游戏原版 T0201 第一格（288x40） */
 #titleMenuLabel {
   position:absolute; left:310px; width:180px;
