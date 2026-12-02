@@ -220,22 +220,39 @@
     /* 一行放几个字：按「显示后的字宽」算（28px 字模 × 缩放 = 显示字宽） */
     var glyphPx = ACT_FONT_PX * scale;
     var perLine = Math.max(4, Math.floor(boxW / Math.max(8, glyphPx)));
-    /* 和对话框同样的参数（s/e 是 GLIB 兜底用的，plain 不传 = 带描边）；
-       w 给大值，让折行只由 chars_per_line 决定 */
-    var url = "/api/text?text=" + encodeURIComponent(text) + "&s=56&w=2000&e=1" +
-              "&chars_per_line=" + perLine + "&v=" + ACT_TX_VER;
-    var img = new Image();
-    img.onload = function () {
-      if (box.textContent.trim() !== text) return;      /* 期间又换了内容：丢弃旧图 */
-      box.textContent = "";
-      img.setAttribute("data-uitxt", text);
-      img.style.cssText = "display:block;width:" + (img.naturalWidth * scale).toFixed(1) +
-                          "px;height:auto;pointer-events:none";
-      img.alt = "";
-      box.appendChild(img);
-    };
-    img.onerror = function () { /* 渲染失败就保持真文字，不让人看不到 */ };
-    img.src = url;
+    function legacy() {
+      /* 和对话框同样的参数（s/e 是 GLIB 兜底用的，plain 不传 = 带描边）；
+         w 给大值，让折行只由 chars_per_line 决定 */
+      var url = "/api/text?text=" + encodeURIComponent(text) + "&s=56&w=2000&e=1" +
+                "&chars_per_line=" + perLine + "&v=" + ACT_TX_VER;
+      var img = new Image();
+      img.onload = function () {
+        if (box.textContent.trim() !== text) return;      /* 期间又换了内容：丢弃旧图 */
+        box.textContent = "";
+        img.setAttribute("data-uitxt", text);
+        img.style.cssText = "display:block;width:" + (img.naturalWidth * scale).toFixed(1) +
+                            "px;height:auto;pointer-events:none";
+        img.alt = "";
+        box.appendChild(img);
+      };
+      img.onerror = function () { /* 渲染失败就保持真文字，不让人看不到 */ };
+      img.src = url;
+    }
+    /* 优先前端逐字拼（本地图集，零请求）；缺字/图集未就绪回退 /api/text */
+    if (window.__glyphImage) {
+      window.__glyphImage(text, { perLine: perLine, maxW: 2000 }).then(function (img) {
+        if (!img) { legacy(); return; }
+        if (box.textContent.trim() !== text) return;
+        box.textContent = "";
+        img.setAttribute("data-uitxt", text);
+        img.style.cssText = "display:block;width:" + (img.naturalWidth * scale).toFixed(1) +
+                            "px;height:auto;pointer-events:none";
+        img.alt = "";
+        box.appendChild(img);
+      }).catch(legacy);
+      return;
+    }
+    legacy();
   }
 
   /* opt.noParen：动作区直接显示正文、不套（）——剧情重演里玩家消息的（动作）用这个 */

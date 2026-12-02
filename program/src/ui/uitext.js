@@ -59,19 +59,34 @@
     if (lazyIO) { try { lazyIO.disconnect(); } catch (e) {} lazyIO = null; }
   };
 
+  function _styleImg(img, fs) {
+    img.style.cssText =
+      "display:inline-block;vertical-align:middle;height:" +
+      (fs * 1.0).toFixed(1) + "px;width:auto;pointer-events:none";
+  }
+
   function makeImg(text, fs, cb, perLine, tight) {
-    var url = "/api/text?text=" + encodeURIComponent(text) + "&plain=1&v=" + VER +
-              (perLine ? ("&chars_per_line=" + perLine) : "") +
-              (tight ? "&tight=1" : "");
-    var img = new Image();
-    img.onload = function () {
-      img.style.cssText =
-        "display:inline-block;vertical-align:middle;height:" +
-        (fs * 1.0).toFixed(1) + "px;width:auto;pointer-events:none";
-      cb(img);
-    };
-    img.onerror = function () { cb(null); };
-    img.src = url;
+    function legacy() {
+      var url = "/api/text?text=" + encodeURIComponent(text) + "&plain=1&v=" + VER +
+                (perLine ? ("&chars_per_line=" + perLine) : "") +
+                (tight ? "&tight=1" : "");
+      var img = new Image();
+      img.onload = function () { _styleImg(img, fs); cb(img); };
+      img.onerror = function () { cb(null); };
+      img.src = url;
+    }
+    /* 优先前端逐字拼（本地图集，零请求）；缺字/图集没就绪再回退 /api/text */
+    if (window.__glyphImage) {
+      window.__glyphImage(text, { perLine: perLine || "", maxW: 1200, tight: !!tight })
+        .then(function (img) {
+          if (!img) { legacy(); return; }
+          _styleImg(img, fs);
+          cb(img);
+        })
+        .catch(legacy);
+      return;
+    }
+    legacy();
   }
 
   function pump() {
@@ -229,8 +244,15 @@
         var text = "对" + name + "说点什么…（Enter 发送）";
         if (text === lastHint) return;
         lastHint = text;
-        ph.src = "/api/text?text=" + encodeURIComponent(text) +
-                 "&plain=1&chars_per_line=40&v=" + VER;
+        function legacySrc() {
+          ph.src = "/api/text?text=" + encodeURIComponent(text) +
+                   "&plain=1&chars_per_line=40&v=" + VER;
+        }
+        if (window.__glyphImage) {
+          window.__glyphImage(text, { perLine: 40, maxW: 1200 })
+            .then(function (img) { if (img) ph.src = img.src; else legacySrc(); })
+            .catch(legacySrc);
+        } else legacySrc();
       }
       drawHint();
       document.addEventListener("wa2:charname", drawHint);

@@ -484,6 +484,7 @@ from api_char import CharApi
 from api_modelcfg import ModelCfgApi
 from api_tts import TtsApi
 from api_text import TextApi
+from api_glyph import GlyphApi
 from api_chat import ChatApi
 from api_charpack import CharPackApi
 from api_log import LogApi
@@ -1144,7 +1145,7 @@ def _memory_repair_worker(msgs, slot, sig, target):
 
 
 class Handler(UpdateApi, ChatApi, WindowApi, CharApi, CharPackApi, MemoryApi,
-              ModelCfgApi, TtsApi, TextApi, LogApi, PerfCfgApi, HotReloadApi, WizardApi,
+              ModelCfgApi, TtsApi, TextApi, GlyphApi, LogApi, PerfCfgApi, HotReloadApi, WizardApi,
               CleanupApi, ChoiceApi,
               SimpleHTTPRequestHandler):
     def __init__(self, *a, **kw):
@@ -1615,6 +1616,8 @@ class Handler(UpdateApi, ChatApi, WindowApi, CharApi, CharPackApi, MemoryApi,
             return
         if self.path.startswith("/api/text"):
             return self._text_img()
+        if self.path.startswith("/api/glyph/"):
+            return self._glyph()
         if self.path.startswith("/api/character/render/"):
             # 立绘图层合成（底图 + 透明层 → 一张 PNG），合成器在本地扩展包里
             return self._sprite_render()
@@ -1959,6 +1962,11 @@ def serve_only(prefer_port=None):
     runstate.begin(APP_NAME, _VERSION)
     _log_maintenance()
     _write_asset_report()
+    try:
+        import glyph_atlas as _ga
+        _ga.ensure_async()               # 字模图集：后台检查/重建，不挡开窗
+    except Exception:
+        pass
     _hot_reload_setup()
     _memory.clear_runtime()          # 后端模式也当作一次"新启动"
 
@@ -2003,6 +2011,11 @@ def main(prefer_port=None):
     _log_maintenance()
     _clear_text_cache()
     _write_asset_report()
+    try:
+        import glyph_atlas as _ga
+        _ga.ensure_async()               # 字模图集：后台检查/重建，不挡开窗
+    except Exception:
+        pass
     _hot_reload_setup()
     _memory.clear_runtime()          # 记忆缓存只活这一次运行
     try:

@@ -109,16 +109,29 @@
 
   /* 一条 = 编号+正文 的一整张字模；color 传空 = 白字，传色号 = 染成那个颜色 */
   function bake(text, color) {
-    return new Promise(function (resolve) {
-      var img = new Image();
-      img.className = color ? "txtGold" : "txtNormal";
-      img.alt = "";
-      img.onload = function () { resolve(img); };
-      img.onerror = function () { resolve(null); };
-      img.src = "/api/text?text=" + encodeURIComponent(text) +
-                "&chars_per_line=999&max_width=4000&plain=0" +
-                (color ? ("&color=" + color) : "") + "&v=" + VER;
-    });
+    function legacy() {
+      return new Promise(function (resolve) {
+        var img = new Image();
+        img.className = color ? "txtGold" : "txtNormal";
+        img.alt = "";
+        img.onload = function () { resolve(img); };
+        img.onerror = function () { resolve(null); };
+        img.src = "/api/text?text=" + encodeURIComponent(text) +
+                  "&chars_per_line=999&max_width=4000&plain=0" +
+                  (color ? ("&color=" + color) : "") + "&v=" + VER;
+      });
+    }
+    /* 优先前端逐字拼（本地图集 + 像素染色）；缺字/未就绪回退 /api/text */
+    if (window.__glyphImage) {
+      return window.__glyphImage(text, { perLine: 999, maxW: 4000, color: color || "" })
+        .then(function (img) {
+          if (!img) return legacy();
+          img.className = color ? "txtGold" : "txtNormal";
+          img.alt = "";
+          return img;
+        }).catch(legacy);
+    }
+    return legacy();
   }
 
   function rowTop(i, n) {

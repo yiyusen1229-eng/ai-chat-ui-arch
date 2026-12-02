@@ -26,20 +26,34 @@
 
   function __gdiFallback(text, el, size, maxw, emb) {
     size = size || 56; maxw = maxw || 1200; emb = (emb === undefined ? 0 : emb);
-    const url = "/api/text?text=" + encodeURIComponent(text) +
-                "&s=" + size + "&w=" + maxw + "&e=" + emb + "&v=" + TEXT_VER;
-    return new Promise((resolve) => {
-      const img = new Image();
-      img.onload = () => {
+    function legacy() {
+      const url = "/api/text?text=" + encodeURIComponent(text) +
+                  "&s=" + size + "&w=" + maxw + "&e=" + emb + "&v=" + TEXT_VER;
+      return new Promise((resolve) => {
+        const img = new Image();
+        img.onload = () => {
+          el.innerHTML = "";
+          el.appendChild(img);
+          img.style.cssText = "display:block;width:" + (img.naturalWidth * TEXT_SCALE).toFixed(1) +
+                              "px;height:auto;image-rendering:auto;";
+          resolve(true);
+        };
+        img.onerror = () => resolve(false);
+        img.src = url;
+      });
+    }
+    /* 优先前端逐字拼（本地图集）；缺字/图集未就绪回退 /api/text，几何参数保持一致 */
+    if (window.__glyphImage) {
+      return window.__glyphImage(text, { perLine: 20, maxW: maxw }).then(function (img) {
+        if (!img) return legacy();
         el.innerHTML = "";
         el.appendChild(img);
         img.style.cssText = "display:block;width:" + (img.naturalWidth * TEXT_SCALE).toFixed(1) +
                             "px;height:auto;image-rendering:auto;";
-        resolve(true);
-      };
-      img.onerror = () => resolve(false);
-      img.src = url;
-    });
+        return true;
+      }).catch(legacy);
+    }
+    return legacy();
   }
 
 
