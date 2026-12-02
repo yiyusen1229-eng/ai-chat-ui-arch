@@ -9,7 +9,7 @@ index 3f5926b..2060906 100644
 +other/docs/交接日志.md
  /AGENTS.md
 diff --git a/README.md b/README.md
-index 5873fe7..5ccc161 100644
+index 5873fe7..9f91f7e 100644
 --- a/README.md
 +++ b/README.md
 @@ -28,6 +28,24 @@
@@ -24,7 +24,7 @@ index 5873fe7..5ccc161 100644
 +  修回想角色名消失；玩家的话在回想里也包「」。
 +- **语音**：每个存档保留最近 10 条缓存；重开程序后重放优先按 `voice.key` 直取，
 +  存档情绪与实际合成不一致时按情绪变体找旧音频；重放并发只播最后点的一条；
-+  修「老、老公大人」「……」这类句子没有停顿的问题（保留结巴读点 + 切段静音）。
++  修结巴/省略号处的停顿丢失问题（保留停顿读点 + 切段静音）。
 +- **对话框 / 回想中日双语切换**：标题栏「环境设置 → 文本语言」，中文 / 日文（原文）随时切；
 +  语音仍按日语原文合成。
 +- **版本与更新**：菜单栏「帮助」左边显示真实版本号；一键更新完成后弹窗显示本次安装的更新日志
@@ -248,7 +248,7 @@ index bb7760e..86421d2 100644
  
 diff --git a/other/docs/更新日志_2026-12-02_04-17-31.md b/other/docs/更新日志_2026-12-02_04-17-31.md
 new file mode 100644
-index 0000000..2a1fad4
+index 0000000..89149cb
 --- /dev/null
 +++ b/other/docs/更新日志_2026-12-02_04-17-31.md
 @@ -0,0 +1,66 @@
@@ -284,7 +284,7 @@ index 0000000..2a1fad4
 +  - 存档 emo 与实际合成情绪不一致（场面/拟声纠正）时，按**情绪变体**找旧音频；
 +  - 新增 `probe_cache()`：**不加载模型、不拿合成锁**先查缓存，不再被另一句的长合成卡住。
 +- 回想语音重放并发：同一时间只播**最后点的一条**；点新的立刻停旧的、abort 旧请求，连点同一条只播一次。
-+- **语音停顿**：「……老、老公大人」这类句子之前完全没停顿（去读点把结巴的「、」也删了）。现在保留「读点前后同一个字」的停顿读点，含省略号/停顿读点的句子走 `cut5` + 句间静音 0.28s。
++- **语音停顿**：结巴/重复处的「、」之前被一并删掉，整句连读没有停顿。现在保留「读点前后同一个字」的停顿读点，含省略号/停顿读点的句子走 `cut5` + 句间静音 0.28s。
 +- 每个存档保留最近 10 条语音缓存（原来 3）；去掉一次性 `__voiceOk` 判断，服务没就绪时由 `/api/tts` 返回 503 并提示。
 +
 +## 四、对话框 / 回想中日双语切换
@@ -601,7 +601,7 @@ index edbf555..d6162c2 100644
  
  - 客户端启动 1.2 秒后请求 `/api/update`，后端拉 `version.json` 比对
 diff --git a/other/docs/架构/07_文件与格式.md b/other/docs/架构/07_文件与格式.md
-index d7a0f08..222e0e3 100644
+index d7a0f08..43c0431 100644
 --- a/other/docs/架构/07_文件与格式.md
 +++ b/other/docs/架构/07_文件与格式.md
 @@ -22,6 +22,11 @@
@@ -649,7 +649,7 @@ index d7a0f08..222e0e3 100644
 +  场面标记 / 拟声规则纠正。精确 key 没命中时，`tts_client` 会用所有已知情绪标签重算 key 找同一句，
 +  避免「音频明明在、却按错误情绪重新合成 3~15 秒」。
 +- **停顿读点**：日语合成前 `_smooth_ja` 会去掉词间「、」（否则一句被切成十几段、一顿一顿）；
-+  但**结巴/重复的读点保留**（`老、老公大人`、`だ、だって`，读点前后同一个字），
++  但**结巴/重复的读点保留**（读点前后同一个字，例如「そ、そう」这种结巴），
 +  并让这句走 `cut5` + `fragment_interval=0.28`，省略号/停顿读点才会真的停。
 +  这类句子的缓存 key 多一个停顿标记（旧的"整句连读"音频不会被复用）。
 +- **缓存命中不等合成锁**：`api_tts` 在 `speak_ja` 已知时先调 `tts_client.probe_cache()`
@@ -9907,7 +9907,7 @@ index fd9d5f7..c1e0958 100644
  EMO_DEFAULT = "calm"
  
 diff --git a/program/src/tts_client.py b/program/src/tts_client.py
-index 70e35c9..d9bd0b5 100644
+index 70e35c9..25103d1 100644
 --- a/program/src/tts_client.py
 +++ b/program/src/tts_client.py
 @@ -1140,23 +1140,228 @@ def _model_sig():
@@ -10217,7 +10217,7 @@ index 70e35c9..d9bd0b5 100644
 +        去读点 cut5 → 6.3 秒，3 段停顿（共 1.2 秒）
 +    所以合成前把**词间读点**去掉；句末「。！？」和「……」留着（那是句间停顿，正常）。
 +
-+    2026-12-02 补充：结巴 / 重复里的「、」是**真停顿**（「老、老公大人」「だ、だって」），
++    2026-12-02 补充：结巴 / 重复里的「、」是**真停顿**（读点前后同一个字，例如「そ、そう」），
 +    不能一起去 —— 去了就变成"老老公"，用户报「这种句子中间本来应该有停顿，结果完全没有」。
 +    这里只保留「读点前后是同一个字」的那种（重复/结巴），其余词间读点照旧去掉。
 +    """
@@ -13782,7 +13782,7 @@ index 2f1f0a2..89fc0a6 100644
  # 2026-11-22.1 那次只写了更新日志、没 bump 这两个文件，结果远端 version.json 一直停在
  # 2026-11-10.1，所有老客户端最多只能「看到」11.10 —— 用户实测反馈的「只弹到 11.10」。
 diff --git a/program/tests/cases.md b/program/tests/cases.md
-index 5c20b48..69e3dac 100644
+index 5c20b48..a463159 100644
 --- a/program/tests/cases.md
 +++ b/program/tests/cases.md
 @@ -47,6 +47,15 @@
@@ -13792,7 +13792,7 @@ index 5c20b48..69e3dac 100644
 +| K35 | 回想语音重放并发 + 缓存 key | 同一时间只播**最后点的一条**：点新的一条立刻停掉正在放的；新的还没加载好就等它加载（期间安静），期间再点别的以最新为准（旧请求 abort/结果丢弃，不会多重声音叠加）；每句实际用的 `voice.key` 写进存档，重开程序后回想重放优先 `/api/tts?key=` 一次命中；存档 emo 与实际合成情绪不一致（H 场面/拟声句纠偏）时按**情绪变体**找旧音频；缓存命中**不等合成锁、不加载模型**（`probe_cache`），不会被别的长合成卡住；缓存被清理则退回按参数请求；修剪按 key/变体保护最近 10 条 | `test_tts_cache.py`（43 项）+ 真机 `ui_probe` 假 Audio/fetch 场景（A 只播 B、B 停 A、连点同一条只播一次）+ 真机 HTTP 计时（最近 10 条缓存命中 121~815ms 返回） |
 +| K36 | 读档最后一句动作文本 | 读档/继续后对话框最后一句显示时，左上角动作文本区按这句的 `act` 还原（`replayLastLine` → `setPendingAction + renderThinking`）；旁白不显示动作 | 真机 `ui_probe`（`__loadSession` 假存档含 act，检查 thinkBox 出图） |
 +| K37 | 版本号显示 / 更新完成弹更新日志 | 版本号显示在**菜单栏「帮助」左边**（保持原位置），内容是本机 `version.VERSION`（如 `v2026-11-23.2`），不再显示写死的 `buildup 1028-2132`；点一键更新成功后弹窗显示本次安装的更新日志正文；跨多个版本安装时把对应多份 `更新日志_*.md` 按时间从旧到新一起显示（不混入开发日志；没有文档时退回 version.json notes） | `test_update.py`（44 项，含更新日志筛选 5 项）+ 真机探针（`/api/version`、`/api/update/changelog`、弹窗出现/关闭、`.mbBuild` 在「帮助」左边） |
-+| K38 | 语音停顿（结巴 / 省略号） | 「……老、老公大人」这类句子合成出来完全没有停顿：根因是 `_smooth_ja` 为了治「一顿一顿」把**所有**「、」都删了，结巴读点也删 → 变成"老老公"。现在只保留「读点前后同一个字」的停顿读点（`老、老` / `だ、だ`），其余词间读点照旧去掉；含省略号/停顿读点的句子走 `cut5` + `fragment_interval=0.28` 真正切出静音；这类句子缓存 key 带停顿标记，不复用旧的连读音频 | `test_tts_cache.py`（50 项：预处理保留/去掉、停顿标记、换 key、cut5/0.28 参数）+ 真机听感 |
++| K38 | 语音停顿（结巴 / 省略号） | 结巴/重复处合成出来完全没有停顿：根因是 `_smooth_ja` 为了治「一顿一顿」把**所有**「、」都删了，停顿读点也被删 → 变成重复字连读。现在只保留「读点前后同一个字」的停顿读点，其余词间读点照旧去掉；含省略号/停顿读点的句子走 `cut5` + `fragment_interval=0.28` 真正切出静音；这类句子缓存 key 带停顿标记，不复用旧的连读音频 | `test_tts_cache.py`（50 项：预处理保留/去掉、停顿标记、换 key、cut5/0.28 参数）+ 真机听感 |
 +| K39 | 动作文本区不套括号 | 游玩过程中左上角动作文本区显示的动作/旁白**不再带括号**：模型给的 `act` 自带（）/「」时只剥壳、不补括号；玩家消息里提取的（动作）同样按正文显示 | 真机 `ui_probe`（设 `__lastAction="（测试动作）"` → 动作区文本 = "测试动作"，无括号） |
 +| K40 | 对话框/回想中日文本切换 | 标题栏「环境设置 → 文本语言（对话框/回想）」可在中文 / 日文（原文）间切换：日文模式对话框优先显示 `d.ja`，回想每条优先 `m.ja`，没有原文（旁白、玩家发言、老存档）继续中文；切换时当前句由 `WA2.chat.redrawCurrent` 重画、回想整批重建；设置存 `prefs.textLang` 并持久化；**语音始终按日语原文合成，不受显示开关影响** | 真机 `ui_probe`（读档 35 → 切 ja：对话框/回想都是假名；切回 zh；`/api/prefs` 持久化；菜单含“文本语言”） |
 +| K32 | 剧情重演（存档内回放） | 回想里**直接点某一句**（不新增入口/UI）从该句开始回看：**只显示、不写 history、不自动存档**；点画面单步（先结打字、再翻页、再下一句）、工具栏 ▶ 自动播放（**每句播完：语音结束→字打完→页翻完，再停 1 秒才切下一句**）、工具栏 ⏩ 快进（静音 + 立即出字）；Enter/Esc/右键退出并**还原进入前的文字/背景/立绘/BGM/场面标记**；重演中输入框整条隐藏；**玩家行和角色台词同格式：名字牌「你」+ 台词用「」**；**玩家消息里（动作）提取到左上角动作文本区显示、且不显示括号**；**整条只有（动作）的玩家消息去掉括号后只显示在对话框、不显示名字牌、不进动作区**；启动后按顺序把「当前点 → 存档末尾」的语音合成进服务端缓存（当前句等语音时预热让路），stop 即停；每句按存档里记的 CG/服装/表情/BGM/**动作**还原（旧存档没这几项就沿用上一句） | `test_replay.js`（56 项，纯 Node 假 DOM）+ 真机 `ui_probe` 验证（不截图） |
@@ -16488,7 +16488,7 @@ index a377053..8f17d10 100644
      if FAILS:
          print("失败 %d 项：%s" % (len(FAILS), " / ".join(FAILS)))
 diff --git a/program/tools/test_tts_cache.py b/program/tools/test_tts_cache.py
-index adc3a9b..bcadcc7 100644
+index adc3a9b..f0150ed 100644
 --- a/program/tools/test_tts_cache.py
 +++ b/program/tools/test_tts_cache.py
 @@ -138,6 +138,66 @@ def main():
@@ -16622,20 +16622,20 @@ index adc3a9b..bcadcc7 100644
 +    check("找不到时返回空", miss2 == b"", miss2)
 +    shutil.rmtree(d6, ignore_errors=True)
 +
-+    print("[13] 停顿读点：结巴/重复的「、」要保留（2026-12-02「……老、老公大人」没停顿）")
-+    stutter = TC._smooth_ja("……老、老公大人")
++    print("[13] 停顿读点：结巴/重复的「、」要保留（2026-12-02「……そ、そうだよ」没停顿）")
++    stutter = TC._smooth_ja("……そ、そうだよ")
 +    wordy = TC._smooth_ja("宝物、ね。……そう、呼べるのは、まだ、先の話だろ")
-+    check("结巴读点保留", stutter == "……老、老公大人", stutter)
++    check("结巴读点保留", stutter == "……そ、そうだよ", stutter)
 +    check("词间读点照旧去掉", wordy == "宝物ね。……そう呼べるのはまだ先の話だろ", wordy)
 +    check("省略号/保留读点算停顿标记",
-+          TC._has_pause_mark("……老、老公") and not TC._has_pause_mark("今日はいい天気ですね"))
++          TC._has_pause_mark("……そ、そう") and not TC._has_pause_mark("今日はいい天気ですね"))
 +    real_hp = TC._has_pause_mark
 +    TC._has_pause_mark = lambda t: False
 +    try:
-+        old_key = TC._tts_cache_path("……老、老公大人", "ja", "calm")
++        old_key = TC._tts_cache_path("……そ、そうだよ", "ja", "calm")
 +    finally:
 +        TC._has_pause_mark = real_hp
-+    new_key = TC._tts_cache_path("……老、老公大人", "ja", "calm")
++    new_key = TC._tts_cache_path("……そ、そうだよ", "ja", "calm")
 +    check("带停顿的句子换新 key（不复用旧的无停顿音频）", old_key != new_key)
 +
 +    print("[14] 停顿句按 cut5 切段并加长句间静音（才会真的停）")
@@ -16655,7 +16655,7 @@ index adc3a9b..bcadcc7 100644
 +
 +    TC._post = fake_post
 +    try:
-+        TC._synthesize_inner("……老、老公大人", "ja", 3000, "calm", port=0)
++        TC._synthesize_inner("……そ、そうだよ", "ja", 3000, "calm", port=0)
 +    finally:
 +        TC._ensure_char_model, TC._ready, TC._post = real_ensure4, real_ready4, real_post4
 +        if real_peak4 is not None:
@@ -16668,14 +16668,14 @@ index adc3a9b..bcadcc7 100644
 +    check("停顿句句间静音加长到 0.28s",
 +          (_q.get("fragment_interval") or [""])[0] == "0.28", _q.get("fragment_interval"))
 +    check("送进模型的文本保留结巴读点",
-+          "老、老" in (_q.get("text") or [""])[0], _q.get("text"))
++          "そ、そ" in (_q.get("text") or [""])[0], _q.get("text"))
 +    shutil.rmtree(d7, ignore_errors=True)
 +
      print()
      if FAILS:
          print("失败 %d 项：%s" % (len(FAILS), "、".join(FAILS)))
 diff --git a/program/tools/test_tts_params.py b/program/tools/test_tts_params.py
-index 3894243..0a2fd01 100644
+index 3894243..cef9fa2 100644
 --- a/program/tools/test_tts_params.py
 +++ b/program/tools/test_tts_params.py
 @@ -43,19 +43,38 @@ def main():
@@ -16690,13 +16690,13 @@ index 3894243..0a2fd01 100644
      check("短句用 cut0", (q.get("text_split_method") or [""])[0] == "cut0", q.get("text_split_method"))
      check("短句确实发了请求", bool(q))
 +    CAPTURED.clear()
-+    TC.synthesize("……老、老公大人", "ja", emo="calm")
++    TC.synthesize("……そ、そうだよ", "ja", emo="calm")
 +    q = CAPTURED.get("q") or {}
 +    check("带省略号/结巴读点的短句用 cut5（要停顿）",
 +          (q.get("text_split_method") or [""])[0] == "cut5", q.get("text_split_method"))
 +    check("停顿句句间静音 0.28s", (q.get("fragment_interval") or [""])[0] == "0.28",
 +          q.get("fragment_interval"))
-+    check("送进模型的文本保留结巴读点", "老、老" in (q.get("text") or [""])[0], q.get("text"))
++    check("送进模型的文本保留结巴读点", "そ、そ" in (q.get("text") or [""])[0], q.get("text"))
  
 -    print("[2] 长句才切分")
 +    print("[2] 切分：有句末标点/省略号才按句切（2026-12-02 保留停顿读点后改的规则）")
