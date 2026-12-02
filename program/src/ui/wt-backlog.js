@@ -60,7 +60,11 @@
     ic.alt = "";
     /* 图标取自 sys_00031：灰气泡=用户（无语音）、白气泡=和纱、白气泡+播放三角=悬停 */
     /* 旁白没有语音、也不该有播放入口（以前旁白也挂了播放键，点了会把中文当日语念） */
-    const canReplay = (role === "assistant") && !narr && !!raw && !!window.__voiceOk;
+    /* 2026-12-02 修：**不要再看 window.__voiceOk**。它是页面加载时问一次的标志，
+       程序刚起来那几秒 TTS 权重还没加载完就容易是 false，之后永远不变 ——
+       结果整局回想里所有台词都变成灰气泡、点了连请求都不发（用户报「重播语音没反应」）。
+       服务真没就绪时 /api/tts 会返回 503，下面 catch 里给提示就行。 */
+    const canReplay = (role === "assistant") && !narr && !!raw;
     ic.src = "assets/ui/history/" + (canReplay ? "icon_her" : "icon_me") + ".png";    ico.appendChild(ic);
     const body = document.createElement("div");
     body.className = "body";
@@ -208,7 +212,14 @@
         a.onerror = function () { URL.revokeObjectURL(u); done(); };
         a.play().catch(function () { done(); });
       })
-      .catch(function () { done(); });
+      .catch(function () {
+        /* 503 / 合成失败别再一声不响了：提示一次，让用户知道是服务问题不是没点中 */
+        if (!window.__ttsReplayWarned) {
+          window.__ttsReplayWarned = 1;
+          try { (window.__toast || function () {})("语音没出来：语音服务未就绪或合成失败", 3200); } catch (e) {}
+        }
+        done();
+      });
   }
   /* 用当前 history 重建回想列表（读档 / 自动恢复 / 开新游戏时用） */
   function rebuildBacklog() {

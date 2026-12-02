@@ -1159,6 +1159,73 @@ def _tts_cache_path(text, lang, emo):
     return os.path.join(_TTS_CACHE_DIR, h + ".wav")
 
 
+# 每个存档重启后保留的最近语音条数（用户 2026-12-02：3 → 10）。
+# 只在「当前角色」的存档里算：缓存 key 里的参考音频 / 权重签名是按当前角色算的。
+KEEP_PER_SAVE = 10
+
+
+def _recent_keep_paths():
+    """每个存档最近 KEEP_PER_SAVE 条台词对应的缓存文件（修剪时永远不删）。
+
+    为什么按存档算：用户要求「关掉程序再打开，每个存档最近几句也能立刻重放」。
+    以前只按全局最近 3 条保留 —— 那只能覆盖当前在玩的那一档，而且缓存一超 800MB
+    就会被删掉一大片（实测一次启动删了 63 个文件），再点重播就变成重新合成。
+    这里只读 messages 里的 ja/zh/emo 算 key，不碰存档。
+    """
+    import json
+    keep = set()
+    try:
+        import characters
+        active = characters.active_dir() or ""
+        sd = os.path.join(active, "sessions") if active else ""
+        if not sd or not os.path.isdir(sd):
+            return keep
+        for fn in os.listdir(sd):
+            if not fn.endswith(".json"):
+                continue
+            p = os.path.join(sd, fn)
+            try:
+                if os.path.getsize(p) > 64 * 1024 * 1024:   # 单档异常大就不读
+                    continue
+                with open(p, encoding="utf-8") as f:
+                    d = json.load(f)
+            except Exception:
+                continue
+            msgs = d.get("messages") if isinstance(d, dict) else None
+            if not isinstance(msgs, list):
+                continue
+            n = 0
+            for m in reversed(msgs):
+                if not isinstance(m, dict) or m.get("role") != "assistant":
+                    continue
+                txt = (m.get("ja") or "").strip()
+                if not txt:
+                    txt = (m.get("zh") or m.get("content") or "").strip()
+                txt = txt.replace("「", "").replace("」", "").replace("『", "").replace("』", "").strip()
+                if not txt:
+                    continue
+                has_kana = any("\u3040" <= c <= "\u30ff" for c in txt)
+                if has_kana:
+                    try:
+                        txt = _smooth_ja(normalize_ja_names(txt))
+                    except Exception:
+                        pass
+                    lang = "ja"
+                else:
+                    lang = "zh"
+                emo = (m.get("emo") or "").strip() or "calm"
+                try:
+                    keep.add(_tts_cache_path(txt, lang, emo))
+                except Exception:
+                    continue
+                n += 1
+                if n >= KEEP_PER_SAVE:
+                    break
+    except Exception:
+        pass
+    return keep
+
+
 def prune_tts_cache(max_mb=800, max_days=45):
     """修剪语音缓存：超过总量按最近使用删，超过天数的也删。
 
@@ -1186,9 +1253,18 @@ def prune_tts_cache(max_mb=800, max_days=45):
         limit = max(0, int(max_mb)) * 1024 * 1024
         days = max(0, int(max_days)) * 86400
         removed = 0
+        # 每个存档最近 KEEP_PER_SAVE 条：按存档算好，后面无论按年龄还是按总量都不删
+        protected = set()
+        try:
+            protected = _recent_keep_paths()
+        except Exception:
+            protected = set()
         # 先按年龄删
         keep = []
         for atime, size, p in files:
+            if p in protected:
+                keep.append((atime, size, p))
+                continue
             if days and (now - atime) > days:
                 try:
                     os.remove(p)
@@ -1198,14 +1274,16 @@ def prune_tts_cache(max_mb=800, max_days=45):
                     pass
             else:
                 keep.append((atime, size, p))
-        # 再按总量删（最久没用的先删），但**永远保留最近 3 个**：
-        # 用户要求「例外保留最近三条语音，重启也不清除」，这样读档后头几句能立刻重放。
+        # 再按总量删（最久没用的先删），但**永远保留**：
+        #   ① 每个存档最近 KEEP_PER_SAVE 条；② 全局最近 3 个（兜底）。
         if limit and total > limit:
             keep.sort()
             _n = len(keep)
             for _i, (atime, size, p) in enumerate(keep):
                 if total <= limit:
                     break
+                if p in protected:
+                    continue
                 if _i >= _n - 3:          # 最后 3 个（最新用过的）不删
                     continue
                 try:
@@ -1217,8 +1295,8 @@ def prune_tts_cache(max_mb=800, max_days=45):
         if removed:
             try:
                 import applog
-                applog.log("语音缓存修剪：删了 %d 个文件，剩 %.1f MB"
-                           % (removed, total / 1048576.0), "TTS")
+                applog.log("语音缓存修剪：删了 %d 个文件（每个存档保留最近 %d 条），剩 %.1f MB"
+                           % (removed, KEEP_PER_SAVE, total / 1048576.0), "TTS")
             except Exception:
                 pass
         return removed

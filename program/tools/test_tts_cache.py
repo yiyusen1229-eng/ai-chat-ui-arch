@@ -138,6 +138,66 @@ def main():
     check("最新 3 条还在", all(("c%d.wav" % i) in left for i in (3, 4, 5)), left)
     check("更老的被删了", "c0.wav" not in left, left)
 
+    print("[8b] 每个存档保留最近 10 条（2026-12-02：3 → 10）")
+    check("KEEP_PER_SAVE == 10", getattr(TC, "KEEP_PER_SAVE", 0) == 10,
+          getattr(TC, "KEEP_PER_SAVE", None))
+    d3 = tempfile.mkdtemp(prefix="wa2_keep10_")
+    TC._TTS_CACHE_DIR = d3
+    saves = tempfile.mkdtemp(prefix="wa2_saves_")
+    os.makedirs(os.path.join(saves, "sessions"), exist_ok=True)
+    import characters as CH
+    real_active = CH.active_dir
+    real_sig, real_msig = TC._char_voice_sig, TC._model_sig
+    CH.active_dir = lambda: saves
+    TC._char_voice_sig = lambda: "test-sig"
+    TC._model_sig = lambda: "test-model"
+    msgs = []
+    for i in range(12):
+        msgs.append({"role": "assistant", "content": "テスト%dです" % i, "zh": "测试%d" % i,
+                     "ja": "テスト%dです" % i, "emo": "calm"})
+    io.open(os.path.join(saves, "sessions", "auto.json"), "w", encoding="utf-8").write(
+        json.dumps({"messages": msgs}, ensure_ascii=False))
+    # 第二笔存档只有 3 句（每档各算各的）
+    io.open(os.path.join(saves, "sessions", "2.json"), "w", encoding="utf-8").write(
+        json.dumps({"messages": [{"role": "assistant", "content": "別の台詞です", "zh": "另一句",
+                                  "ja": "別の台詞です", "emo": "soft"}]}, ensure_ascii=False))
+    try:
+        keep = TC._recent_keep_paths()
+    finally:
+        CH.active_dir = real_active
+
+    def _p(i):
+        txt = TC._smooth_ja(TC.normalize_ja_names("テスト%dです" % i))
+        return TC._tts_cache_path(txt, "ja", "calm")
+
+    check("第一档算出 10 条", sum(1 for i in range(12) if _p(i) in keep) == 10, len(keep))
+    check("保留的是最近 10 条（最后一条在内）", _p(11) in keep and _p(2) in keep, len(keep))
+    check("更早的两条不在保护集", _p(0) not in keep and _p(1) not in keep)
+    check("第二档也算进保护集（各档各算）", len(keep) == 11, len(keep))
+
+    # 受保护的文件：超龄 + 超量都不删；没保护的超龄文件照删
+    prot = sorted(keep)[0]
+    io.open(prot, "wb").write(b"x" * (400 * 1024))
+    os.utime(prot, (time.time() - 60 * 86400,) * 2)
+    old = os.path.join(d3, "old.wav")
+    io.open(old, "wb").write(b"x" * 1000)
+    os.utime(old, (time.time() - 60 * 86400,) * 2)
+    for i in range(4):
+        p = os.path.join(d3, "big%d.wav" % i)
+        io.open(p, "wb").write(b"x" * (400 * 1024))
+        os.utime(p, (time.time() - (4 - i) * 600,) * 2)
+    real_keep_fn, TC._recent_keep_paths = TC._recent_keep_paths, (lambda: {prot})
+    try:
+        TC.prune_tts_cache(max_mb=1, max_days=45)
+    finally:
+        TC._recent_keep_paths = real_keep_fn
+    left = set(os.listdir(d3))
+    check("受保护的超龄文件不被删", os.path.basename(prot) in left, sorted(left))
+    check("没保护的超龄文件被删", "old.wav" not in left, sorted(left))
+    TC._char_voice_sig, TC._model_sig = real_sig, real_msig
+    shutil.rmtree(d3, ignore_errors=True)
+    shutil.rmtree(saves, ignore_errors=True)
+
     print("[9] 命中缓存时不去加载/切换权重（2026-11-22「回想重放又要重新加载」）")
     d2 = tempfile.mkdtemp(prefix="wa2_hit_")
     TC._TTS_CACHE_DIR = d2

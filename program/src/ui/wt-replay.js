@@ -36,6 +36,7 @@
     timer: null,        /* 自动 / 快进的下一拍 */
     pending: null,      /* 当前这句「演完」的 Promise */
     pendingDone: true,
+    voiceBusy: false,   /* 当前这句正在等语音：预热先让路，别抢 TTS 合成锁 */
     prefetching: false,
     buildId: 0,
     prefetched: {}
@@ -248,9 +249,12 @@
     if (m.role === "user") p = showPlayerLine(m, opt && opt.instant);
     else if (m.role === "assistant") p = renderHistoryLine(m, opt);
     else p = Promise.resolve(false);
+    /* 这一句要出语音：预热先停手，免得它占着 TTS 合成锁、当前句反而卡在队列里等 */
+    state.voiceBusy = !!(m && m.role === "assistant" && !(opt && opt.mute) && jaOf(m));
     state.pending = p;
     state.pendingDone = false;
     Promise.resolve(p).then(function () {
+      state.voiceBusy = false;
       state.pendingDone = true;
       if (!state.active || state.idx !== i) return;
       if (state.ff) { schedule(C.ffMs); return; }
@@ -337,35 +341,48 @@
     return "/api/tts?" + q;
   }
 
+  /* 从第 from 句开始往后预热；**当前句与其之前的句子不预热**（那些由播放自己请求）。
+     优先级：当前句正在等语音（voiceBusy）时先别发预热请求 ——
+     否则预热占着服务端的合成锁，播到的那句要排在它后面，用户看到的就是「点了没声音」。 */
   function prefetchStart(from) {
     if (!C.prefetch) return;
     state.prefetched = {};
     state.prefetching = true;
     state.buildId++;
     var bid = state.buildId;
-    var startHs = (document.body.dataset && document.body.dataset.hscene === "1") ? 1 : 0;
-    (function walk(i, hs) {
+    var list0 = lines();
+    /* 从开头顺序推出「第 from 句之前的场面标记」，后续按句推进 */
+    var hs = (document.body.dataset && document.body.dataset.hscene === "1") ? 1 : 0;
+    for (var _k = 0; _k <= from && _k < list0.length; _k++) {
+      var _m = list0[_k] || {};
+      if (_m.hs === 0) hs = 0;
+      else if (_m.hs === 1 || _m.hscene) hs = 1;
+    }
+    (function walk(i, hsNow) {
       if (!state.prefetching || !state.active || bid !== state.buildId) return;
       var list = lines();
       if (i >= list.length) { state.prefetching = false; return; }
+      /* 已经播过的不用预热 */
+      if (i <= state.idx) { setTimeout(function () { walk(i + 1, hsNow); }, 0); return; }
+      /* 当前句还在等语音：让路，过一会儿再看 */
+      if (state.voiceBusy) { setTimeout(function () { walk(i, hsNow); }, 150); return; }
       var m = list[i] || {};
-      /* 场面标记按顺序推进（新存档逐句有 hs；旧存档只认 hscene=true） */
-      if (m.hs === 0) hs = 0;
-      else if (m.hs === 1 || m.hscene) hs = 1;
+      if (m.hs === 0) hsNow = 0;
+      else if (m.hs === 1 || m.hscene) hsNow = 1;
       var ja = (m.role === "assistant") ? jaOf(m) : "";
-      if (!ja || state.prefetched[i]) { setTimeout(function () { walk(i + 1, hs); }, 0); return; }
+      if (!ja || state.prefetched[i]) { setTimeout(function () { walk(i + 1, hsNow); }, 0); return; }
       state.prefetched[i] = 1;
       var f = window.fetch || (typeof fetch !== "undefined" ? fetch : null);
       if (!f) { state.prefetching = false; return; }
       var url;
-      try { url = voiceUrl(m, ja, hs); } catch (e) { url = ""; }
-      var done = function () { setTimeout(function () { walk(i + 1, hs); }, 0); };
+      try { url = voiceUrl(m, ja, hsNow); } catch (e) { url = ""; }
+      var done = function () { setTimeout(function () { walk(i + 1, hsNow); }, 0); };
       try {
         var r = f(url);
         if (r && r.then) r.then(done, done);
         else done();
       } catch (e) { done(); }
-    })(from, startHs);
+    })(from + 1, hs);
   }
 
   /* ---------- 开始 / 结束 ---------- */
@@ -404,6 +421,7 @@
     state.auto = false;
     state.ff = false;
     state.prefetching = false;
+    state.voiceBusy = false;
     state.buildId++;
     clearTimer();
     state.pending = null;
