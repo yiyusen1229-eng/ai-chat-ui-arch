@@ -210,6 +210,7 @@ const sleep = function (ms) { return new Promise(function (r) { setTimeout(r, ms
   check("全局演出量交回 wt-chat 还原", calls.some(function (c) { return c[0] === "restorePendingState"; }));
 
   /* ---------- 6. 自动播放 ---------- */
+  check("默认每句播完停 1 秒", R.config.gapMs === 1000, R.config.gapMs);
   R.config.gapMs = 5;
   R.config.ffMs = 1;
   calls.length = 0;

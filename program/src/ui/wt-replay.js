@@ -20,7 +20,7 @@
 
   /* 节奏参数：测试里可以改小（不要写死在调用处） */
   var C = {
-    gapMs: 900,        /* 自动播放：一句结束后的停顿 */
+    gapMs: 1000,       /* 自动播放：一句播完（语音+字+翻页都结束）后停 1 秒再切下一句 */
     ffMs: 70,          /* 快进：每句停留 */
     readCharMs: 500,   /* 没语音的句子：每个字的阅读时间（和 wt-play 同一口径） */
     readMinMs: 2000,
@@ -267,6 +267,17 @@
     }, (ms === undefined) ? C.gapMs : ms);
   }
 
+  /* 自动播放：等这一句「真正播完」（语音结束→字打完→页翻完），再停 C.gapMs 才切下一句。
+     以前是 pending 一 resolve 就转页/排下一拍，语音还没落字就跳，显得太快。 */
+  function autoNext(i) {
+    waitTyping().then(function () {
+      if (!state.active || !state.auto || state.ff || state.idx !== i) return;
+      turnPages().then(function () {
+        if (state.active && state.auto && !state.ff && state.idx === i) schedule(C.gapMs);
+      });
+    });
+  }
+
   function step(opt) {
     if (!state.active) return false;
     var list = lines();
@@ -287,14 +298,7 @@
       state.pendingDone = true;
       if (!state.active || state.idx !== i) return;
       if (state.ff) { schedule(C.ffMs); return; }
-      if (state.auto) {
-        waitTyping().then(function () {
-          if (!state.active || state.ff || !state.auto) return;
-          turnPages().then(function () {
-            if (state.active && state.auto && !state.ff) schedule(C.gapMs);
-          });
-        });
-      }
+      if (state.auto) autoNext(i);
     });
     return true;
   }
@@ -334,9 +338,9 @@
     clearTimer();
     paint();
     if (state.auto) {
-      if (state.pendingDone) schedule(C.gapMs);
+      if (state.pendingDone) autoNext(state.idx);
       else Promise.resolve(state.pending).then(function () {
-        if (state.active && state.auto && !state.ff) schedule(C.gapMs);
+        if (state.active && state.auto && !state.ff) autoNext(state.idx);
       });
     }
     return state.auto;
