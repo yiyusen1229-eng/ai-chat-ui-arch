@@ -140,7 +140,10 @@
       else if (act === "novel") titlePage("novel");
       else if (act === "vdrama") titlePage("vd");
       else if (act === "nback" || act === "vdback") titlePage("special");
-      else if (act === "vdopt") { if (window.__openOptions) window.__openOptions(); }
+      /* 两页底部菜单里的「系统设置」（sopt / vdopt）= 打开设置界面 */
+      else if (act === "sopt" || act === "vdopt") { if (window.__openOptions) window.__openOptions(); }
+      /* 电子小说页底部菜单的「继续游戏」= 和主菜单那个一样开读档界面 */
+      else if (act === "continue") { if (window.__openScreen) window.__openScreen("save", "load"); }
       /* novel-item / vd-item 先只有点击音（电子小说 / Voice Drama 内容以后接） */
     });
     nav.addEventListener("mouseover", function (e) {
