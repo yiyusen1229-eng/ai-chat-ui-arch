@@ -261,6 +261,8 @@
               _he.bg = (document.body.dataset.bg || "");
               _he.outfit = (WA2.state && WA2.state.outfit) || "";
               _he.bgm = (WA2.audio && WA2.audio.current) || "";
+              /* 这一句的动作描写（模型 <action> 标签的中文那侧）：重演时左上角动作条要还原 */
+              _he.act = (window.__lastAction || "");
               /* 这一句当时是不是特殊场面（0/1，显式存：迟滞那套是 ±3 句，回放要精确） */
               _he.hs = (document.body.dataset.hscene === "1") ? 1 : 0;
             } catch (e) {}

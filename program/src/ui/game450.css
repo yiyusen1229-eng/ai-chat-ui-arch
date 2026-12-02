@@ -430,14 +430,7 @@ body.histOpen #toolbar { display:none !important; }
 .hline.me .who { color:#ffd9e2; }
 .hline.me .txt { color:#f7ebf0; }
 
-/* 剧情重演：回想里每行的「▶ 重演」（悬停才明显，别抢语音重播图标的注意力） */
-.hline .rpBtn { flex:0 0 auto; align-self:center; margin-left:6px; padding:0 3px;
-  font-size:12px; line-height:1; color:#bfe9ff; opacity:.25; cursor:pointer;
-  user-select:none; -webkit-user-select:none; text-shadow:0 1px 2px rgba(0,10,24,.95); }
-.hline:hover .rpBtn { opacity:.9; }
-.hline .rpBtn:hover { opacity:1; color:#fff; text-shadow:0 0 6px rgba(120,230,255,.95); }
-
-/* 重演模式：输入栏收起；光标改成“可以继续”的样子 */
+/* 重演模式：输入框整个收起；光标改成“可以继续”的样子 */
 body.replayOn #inputBar { display:none !important; }
 body.replayOn #msgBox { cursor:pointer; }
 body.replayOn #toolbar .tb[data-act="play"].is-on,

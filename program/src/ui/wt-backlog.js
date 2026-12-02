@@ -91,21 +91,18 @@
     body.appendChild(who);
     body.appendChild(txt);
     d.appendChild(ico); d.appendChild(body);
-    /* 「▶ 重演」：从这一句开始把之后已经发生过的剧情按 galgame 方式放一遍（WA2.replay） */
+    /* 入口就用回想里这一行本身（**不新增按钮/UI**）：点某一句 = 从这句开始重演。
+       左侧语音图标上的点击会 stopPropagation，仍然是「重播这一句的语音」。 */
     if (d.dataset.idx !== undefined) {
-      const rp = document.createElement("span");
-      rp.className = "rpBtn";
-      rp.title = "从这里重演";
-      rp.textContent = "▶";
-      rp.addEventListener("click", function (e) {
-        e.stopPropagation();
+      d.style.cursor = "pointer";
+      d.title = "点这一句，从这里重演";
+      d.addEventListener("click", function () {
         const i = parseInt(d.dataset.idx, 10);
         if (isNaN(i)) return;
         try {
           if (WA2.replay && WA2.replay.start && WA2.replay.start(i)) toggleBacklog(false);
         } catch (err) {}
       });
-      d.appendChild(rp);
     }
     /* 悬停高亮 + 点击重播（只有和纱且有日文原句、且语音可用时才挂） */
     if (canReplay) {

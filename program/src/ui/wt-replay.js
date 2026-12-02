@@ -141,6 +141,8 @@
       speaker: m.narr ? "" : String(m.speaker || ""),
       cid: m.narr ? "" : String(m.cid || ""),
       line_type: m.narr ? "narr" : "her",
+      /* 这一句当时的动作描写（存档里记了 act 才有；旧档没有就空着） */
+      action_zh: String(m.act || m.action_zh || ""),
       bg: String(m.bg || ""),
       outfit: String(m.outfit || ""),
       bgm: String(m.bgm || "")
@@ -410,7 +412,7 @@
     try { if (window.toggleBacklog) window.toggleBacklog(false); } catch (e) {}
     paint();
     prefetchStart(i);
-    toast("重演中：点画面下一句 · ▶ 自动 · ff 快进 · Esc 退出", 3200);
+    /* 不再加额外提示条：自动/快进就是工具栏那两个既有按钮，画面点击本身就是「下一句」 */
     step({ instant: false, mute: false });
     return true;
   }

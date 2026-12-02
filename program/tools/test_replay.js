@@ -117,7 +117,7 @@ hist.push(
   { role: "user", content: "去学校吧" },
   { role: "assistant", content: "学校？いま？", zh: "学校？现在？", emo: "calm",
     speaker: "和纱", cid: "kazusa", ja: "学校？いま？", bg: "bg_school", outfit: "校服",
-    bgm: "school", hs: 0 },
+    bgm: "school", hs: 0, act: "（她放下手里的书）" },
   { role: "user", content: "嗯" },
   { role: "assistant", content: "…", zh: "（她沉默了一会儿）", emo: "calm", narr: true,
     bg: "bg_school", outfit: "校服", bgm: "school", hs: 0 },
@@ -151,7 +151,8 @@ const sleep = function (ms) { return new Promise(function (r) { setTimeout(r, ms
   check("已激活且定位到第 1 条", R.isActive() && R.index() === 1, R.state());
   check("perf 进入 REPLAYING", calls.some(function (c) { return c[0] === "perfBegin" && c[1] === "REPLAYING"; }));
   check("body 有 replayOn", body.classList.contains("replayOn"));
-  check("有「重演中」提示", calls.some(function (c) { return c[0] === "toast" && /重演中/.test(c[1] || ""); }));
+  check("不弹额外操作提示（自动/快进只用工具栏既有按钮）",
+        !calls.some(function (c) { return c[0] === "toast" && /重演中/.test(c[1] || ""); }), calls);
 
   const rl = calls.filter(function (c) { return c[0] === "renderLine"; });
   check("第一句调了 renderLine 一次", rl.length === 1, rl.length);
@@ -160,6 +161,7 @@ const sleep = function (ms) { return new Promise(function (r) { setTimeout(r, ms
   check("中文作 reply_zh", d0.reply_zh === "学校？现在？", d0);
   check("带上背景/服装/BGM", d0.bg === "bg_school" && d0.outfit === "校服" && d0.bgm === "school", d0);
   check("情绪带上", d0.emotion === "calm", d0);
+  check("动作描写带上（重演要还原左上角动作条）", d0.action_zh === "（她放下手里的书）", d0.action_zh);
   check("replay 选项为真", rl[0][2].replay === true);
   check("history 没被改写", JSON.stringify(hist) === before);
 
