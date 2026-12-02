@@ -80,6 +80,7 @@ const sandbox = {
     __toast: function (m) { calls.push(["toast", m]); },
     toggleBacklog: function () {},
     showReply: function (t) { calls.push(["showReply", t]); },
+    gdiRenderName: function (name, el) { calls.push(["gdiRenderName", name]); if (el) el.textContent = name; },
     stopReveal: function () { calls.push(["stopReveal"]); },
     setBg: function (n) { calls.push(["setBg", n]); },
     setBgm: function (n) { calls.push(["setBgm", n]); },
@@ -168,7 +169,11 @@ const sleep = function (ms) { return new Promise(function (r) { setTimeout(r, ms
   /* ---------- 3. 玩家行 ---------- */
   calls.length = 0;
   R.advance();
-  check("玩家行走 showReply", calls.some(function (c) { return c[0] === "showReply" && /^你：/.test(c[1] || ""); }), calls);
+  check("玩家行也用「」包起来（和角色台词同一格式）",
+        calls.some(function (c) { return c[0] === "showReply" && c[1] === "「嗯」"; }), calls);
+  check("玩家行不再写「你：」前缀",
+        !calls.some(function (c) { return c[0] === "showReply" && String(c[1] || "").indexOf("你：") >= 0; }), calls);
+  check("名字牌在左上角写「你」", els.namePlate.textContent === "你", els.namePlate.textContent);
   check("玩家行不调 renderLine", !calls.some(function (c) { return c[0] === "renderLine"; }));
   check("索引推进到 2", R.index() === 2);
 

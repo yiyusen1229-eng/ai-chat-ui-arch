@@ -161,11 +161,16 @@
   function showPlayerLine(m, instant) {
     var text = String(m.content || "").trim();
     try {
+      /* 玩家的话也用和角色台词同一套格式：名字牌在左上角写「你」，台词用「」括起来 */
       var plate = $("namePlate");
-      if (plate) { plate.textContent = ""; plate.style.visibility = "hidden"; }
-      var txt = "你：" + text;
-      if (window.showReply) window.showReply(txt);
-      else if ($("msgText")) $("msgText").textContent = txt;
+      if (plate) {
+        plate.style.visibility = "";
+        if (window.gdiRenderName) window.gdiRenderName("你", plate);
+        else plate.textContent = "你";
+      }
+      var shown = "「" + text.replace(/^[「『]+/, "").replace(/[」』]+$/, "") + "」";
+      if (window.showReply) window.showReply(shown);
+      else if ($("msgText")) $("msgText").textContent = shown;
       if (instant) {
         var stop = (WA2.text && WA2.text.stopReveal) || window.stopReveal;
         if (stop) stop();
