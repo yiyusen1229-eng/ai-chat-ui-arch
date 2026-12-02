@@ -26,7 +26,7 @@
 | `bake_page_cursor.py` | 对话框末尾的翻页图标（原版 page_02 的 120 帧 → 横向精灵图） | 换图标 / 重新烤素材 |
 | `rename_sprites.py` | 立绘改名：编号目录 / kaz 文件名 → 中文衣服名 / 表情名，并重写 index.json | 整理立绘命名 |
 | `make_special_ui.py` | 生成特别模式用图：滑条/恢复按钮/配置项底框与箭头 | 换素材 / 缺图 |
-| `make_menu_assets.py` | 特别模式子菜单三张按钮文字图（电子小说 / Voice Drama / 返回，白+金两态） | 改标题子菜单 / 换字模 |
+| `make_menu_assets.py` | 特别模式子菜单三张按钮文字图（电子小说 / Voice Drama / 返回）：优先从解包 T0100 裁（左白右金），找不到才用字模烘 | 改标题子菜单 / 换素材 |
 | `check_assets.py` | 素材自检（缺什么、该放哪） | 换机器 / 缺素材 |
 | `preview_assets.py` | 预览 tga/bmp 素材与坐标 | 调界面坐标 |
 | `setup_assets.py` | 下载可自动获取的模型依赖 | 首次部署 |
