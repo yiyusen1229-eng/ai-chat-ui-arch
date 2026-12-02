@@ -300,7 +300,10 @@
     (window.__history || history || []).forEach(function (m, i) {
       if (!m) return;
       const isHer = m.role === "assistant";
-      const shown = isHer ? (m.zh || m.content || "") : (m.content || "");
+      /* 中日显示切换：日文模式优先用这条记录里的日语原文（m.ja），没有才退回中文 */
+      const _ja = isHer ? (m.ja || "") : "";
+      const _jaMode = !!(WA2.lang && WA2.lang.isJa && WA2.lang.isJa());
+      const shown = isHer ? ((_jaMode && _ja) ? _ja : (m.zh || m.content || "")) : (m.content || "");
       if (!shown) return;
       addHistory(m.role, shown, isHer ? (m.content || "") : "",
                  isHer ? (m.emo || "") : "", isHer ? (m.speaker || "") : "",

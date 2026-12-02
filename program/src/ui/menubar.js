@@ -71,6 +71,8 @@
           sr.addEventListener("click", function (ev) {
             ev.stopPropagation();
             if (s.run) { try { s.run(); } catch (e) {} closeAll(); return; }
+            /* 子项也支持 run()：不走分辨率/配音语言那两套老逻辑 */
+            if (typeof s.run === "function") { s.run(); closeAll(); return; }
             if (s.act) {
               localStorage.setItem("app_voiceLang", s.act);
               window.voiceLang = s.act;
@@ -133,6 +135,13 @@
           }
         })
         .catch(function () {});
+    } catch (e) {}
+  }
+
+  /* 文本语言：交给 wt-lang（会同时重画对话框和回想） */
+  function setTextLang(lang) {
+    try {
+      if (window.WA2 && WA2.lang && WA2.lang.set) WA2.lang.set(lang);
     } catch (e) {}
   }
 
@@ -402,6 +411,11 @@
       { label: "配音语言", sub: [
           { label: "日文（贴近原版声线）", w: 0, h: 0, act: "ja" },
           { label: "中文", w: 0, h: 0, act: "zh" },
+        ] },
+      /* 文字显示语言：对话框 + 回想一起切；语音仍按日语原文合成，不受影响 */
+      { label: "文本语言（对话框/回想）", sub: [
+          { label: "中文", run: function () { setTextLang("zh"); } },
+          { label: "日文（原文）", run: function () { setTextLang("ja"); } }
         ] },
       /* 演出过渡：双缓冲交叉淡化的开关（性能 / 无障碍：关掉就是直接切） */
       { label: "演出过渡", sub: [

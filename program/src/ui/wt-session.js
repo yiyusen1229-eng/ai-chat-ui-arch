@@ -250,13 +250,21 @@
                   (!cid || (!!myId && cid !== myId));
 
     var shown;
+    /* 中日显示切换：日文模式优先显示这一句的日语原文（旁白没有原文，仍中文） */
+    var disp = (WA2.lang && WA2.lang.isJa && WA2.lang.isJa() && ja) ? ja : rawZh;
     if (narr) {
-      shown = stripParens(rawZh);
+      shown = stripParens(disp);
     } else if (isOther) {
-      shown = speaker + "：" + quoteLine(rawZh);
+      shown = speaker + "：" + quoteLine(disp);
     } else {
-      shown = quoteLine(rawZh);
+      shown = quoteLine(disp);
     }
+    /* 记住最后一句，切换文本语言时 redrawCurrent() 直接重画（写入归 wt-chat） */
+    try {
+      if (WA2.chat && WA2.chat.setLastShown) {
+        WA2.chat.setLastShown({ zh: rawZh, ja: ja, narr: narr, prefix: isOther ? speaker : "" });
+      }
+    } catch (e) {}
     try { showReply(shown); } catch (e) { $("msgText").textContent = shown; }
     /* 读档后左上角动作文本也要还原（以前只有重演才有，读档进来动作区是空的） */
     try {

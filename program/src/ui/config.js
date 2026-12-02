@@ -8,6 +8,7 @@
     bgmKazusa: 1, bgmToukanai: 5, bgmAnswer: 7,   /* 一直在曲库里、之前没接进来的三首 */
     bgmVol: 30, seVol: 35,
     choiceCount: 2,          /* 选择分支：一次给几个选项（2~5） */
+    textLang: "zh",          /* 对话框/回想文本语言：zh 中文 | ja 日文原文 */
   };
 
   try {

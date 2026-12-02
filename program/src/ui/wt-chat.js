@@ -138,6 +138,16 @@
          以前把它当日语原文存进历史，回想重播时拿中文去喂日语模型 —— 这就是
          「实时正常、回想里胡言乱语」的原因。旁白 / 玩家没有日语，存空。 */
       var _jaForHist = _isNarr ? "" : String(window.__speakJa || "").trim();
+      /* 中日显示切换（环境设置 → 文本语言）：日文模式优先显示日语原文；
+         没有原文（旁白 / 老存档 / 玩家发言）继续显示中文。记住这句，
+         切换时 redrawCurrent() 直接重画，不用重发请求。 */
+      try {
+        if (WA2.lang && WA2.lang.isJa() && _jaForHist) {
+          var _jaShow = String(_jaForHist).replace(/^[「『]+|[」』]+$/g, "").trim();
+          if (_jaShow) shown = "「" + _jaShow + "」";
+        }
+      } catch (e) {}
+      try { window.__lastShown = { zh: _lineText, ja: _jaForHist, narr: _isNarr, prefix: "" }; } catch (e) {}
       /* 中日对照：content 保留语言模型原句（含 action/emotion 未过滤），zh 存翻译模型原样输出 */
       /* 这一句当时是不是成人场面：回想重放要用同一套参考音频，
          否则会出现「实时平常语气、回想才是 H 语气」 */
@@ -552,9 +562,36 @@
     return applyServerReply(d);
   }
 
+  /* 记住最后一句的中日文本（读档回显 / 会话切换时也由 session 调这里写，
+     全局变量归 wt-chat 所有，别处别再直接写 window.__lastShown） */
+  function setLastShown(o) {
+    window.__lastShown = o || null;
+  }
+
+  /* 中日切换：把最后一句按当前语言重新显示（不写历史、不重播语音） */
+  function redrawCurrent() {
+    var L = window.__lastShown;
+    if (!L) return false;
+    try { if (WA2.replay && WA2.replay.isActive && WA2.replay.isActive()) return false; } catch (e) {}
+    var text = (WA2.lang && WA2.lang.pick) ? WA2.lang.pick(L.zh, L.ja) : String(L.zh || "");
+    if (!text) return false;
+    var shown;
+    if (L.narr) {
+      shown = String(text).replace(/^[（(【\[]+/, "").replace(/[）)】\]]+$/, "").trim();
+    } else if (L.prefix) {
+      shown = L.prefix + "：" + "「" + String(text).replace(/^[「『]+|[」』]+$/g, "") + "」";
+    } else {
+      shown = "「" + String(text).replace(/^[「『]+|[」』]+$/g, "") + "」";
+    }
+    try { if (window.showReply) window.showReply(shown); } catch (e) {}
+    return true;
+  }
+
   WA2.chat = { send: send, resetPending: resetPending, generateContinue: generateContinue,
               setSceneFlag: setSceneFlag,
               renderQueued: renderQueued,
+              redrawCurrent: redrawCurrent,
+              setLastShown: setLastShown,
               /* 剧情重演专用：把一条「像后端回复」的数据照常演出来（不写历史/不存档） */
               renderLine: function (d, opt) { return applyServerReply(d, opt); },
               restorePendingState: restorePendingState,
