@@ -7,7 +7,7 @@
 <link rel="stylesheet" href="screens-base.css?v=20261202010000">
 <link rel="stylesheet" href="opt-screen.css?v=20261202010000">
 <link rel="stylesheet" href="save-screen.css?v=20261202010000">
-<link rel="stylesheet" href="game450.css?v=20261202150000">
+<link rel="stylesheet" href="game450.css?v=20261202152000">
 <link rel="stylesheet" href="unifont.css?v=20261202140000">
 <link rel="stylesheet" href="opt.css?v=20261202133000">
   <link rel="stylesheet" href="menubar.css?v=20261202010000">
@@ -42,6 +42,45 @@
     <button data-act="novel" class="mi"><img class="off" src="assets/menu/novel.png" alt=""><img class="on" src="assets/menu/novel_on.png" alt=""></button>
     <button data-act="vdrama" class="mi"><img class="off" src="assets/menu/voice.png" alt=""><img class="on" src="assets/menu/voice_on.png" alt=""></button>
     <button data-act="sback" class="mi last"><img class="off" src="assets/menu/back.png" alt=""><img class="on" src="assets/menu/back_on.png" alt=""></button>
+  </nav>
+
+  <!-- 电子小说页：点子菜单里的「电子小说」原地换成这一页（两列 9 部，最后一部居中，
+       照原版截图）。条目现在只放按钮（点了只有点击音），内容以后再接；
+       「返回」回特别模式子菜单。文字图同样由 tools/make_menu_assets.py 从 T0100 裁。 -->
+  <nav id="novelMenu" aria-hidden="true">
+    <div class="cols">
+      <div class="col">
+        <button data-act="novel-item"><img class="off" src="assets/menu/n0.png" alt=""><img class="on" src="assets/menu/n0_on.png" alt=""></button>
+        <button data-act="novel-item"><img class="off" src="assets/menu/n2.png" alt=""><img class="on" src="assets/menu/n2_on.png" alt=""></button>
+        <button data-act="novel-item"><img class="off" src="assets/menu/n4.png" alt=""><img class="on" src="assets/menu/n4_on.png" alt=""></button>
+        <button data-act="novel-item"><img class="off" src="assets/menu/n6.png" alt=""><img class="on" src="assets/menu/n6_on.png" alt=""></button>
+      </div>
+      <div class="col">
+        <button data-act="novel-item"><img class="off" src="assets/menu/n1.png" alt=""><img class="on" src="assets/menu/n1_on.png" alt=""></button>
+        <button data-act="novel-item"><img class="off" src="assets/menu/n3.png" alt=""><img class="on" src="assets/menu/n3_on.png" alt=""></button>
+        <button data-act="novel-item"><img class="off" src="assets/menu/n5.png" alt=""><img class="on" src="assets/menu/n5_on.png" alt=""></button>
+        <button data-act="novel-item"><img class="off" src="assets/menu/n7.png" alt=""><img class="on" src="assets/menu/n7_on.png" alt=""></button>
+      </div>
+    </div>
+    <div class="wide">
+      <button data-act="novel-item"><img class="off" src="assets/menu/n8.png" alt=""><img class="on" src="assets/menu/n8_on.png" alt=""></button>
+    </div>
+    <div class="wide foot">
+      <button data-act="nback" class="mi"><img class="off" src="assets/menu/back.png" alt=""><img class="on" src="assets/menu/back_on.png" alt=""></button>
+    </div>
+  </nav>
+
+  <!-- Voice Drama 页：六篇 + 系统设置 / 返回，单列居中（照原版截图）。
+       条目只放按钮；系统设置 = 打开设置界面；返回 = 回特别模式子菜单。 -->
+  <nav id="vdMenu" aria-hidden="true">
+    <button data-act="vd-item"><img class="off" src="assets/menu/v0.png" alt=""><img class="on" src="assets/menu/v0_on.png" alt=""></button>
+    <button data-act="vd-item"><img class="off" src="assets/menu/v1.png" alt=""><img class="on" src="assets/menu/v1_on.png" alt=""></button>
+    <button data-act="vd-item"><img class="off" src="assets/menu/v2.png" alt=""><img class="on" src="assets/menu/v2_on.png" alt=""></button>
+    <button data-act="vd-item"><img class="off" src="assets/menu/v3.png" alt=""><img class="on" src="assets/menu/v3_on.png" alt=""></button>
+    <button data-act="vd-item"><img class="off" src="assets/menu/v4.png" alt=""><img class="on" src="assets/menu/v4_on.png" alt=""></button>
+    <button data-act="vd-item"><img class="off" src="assets/menu/v5.png" alt=""><img class="on" src="assets/menu/v5_on.png" alt=""></button>
+    <button data-act="vdopt" class="mi"><img class="off" src="assets/menu/sopt.png" alt=""><img class="on" src="assets/menu/sopt_on.png" alt=""></button>
+    <button data-act="vdback" class="mi"><img class="off" src="assets/menu/back.png" alt=""><img class="on" src="assets/menu/back_on.png" alt=""></button>
   </nav>
 
   <div id="titleMenuLabel" data-no-uitext></div>
@@ -344,7 +383,7 @@
 <script src="wt-cost.js?v=20261202010000"></script>
 <script src="wt-mood.js?v=20261202010000"></script>
 <script src="wt-gdi.js?v=20261202010000"></script>
-<script src="wt-nav.js?v=20261202140000"></script>
+<script src="wt-nav.js?v=20261202152000"></script>
 <script src="wt-window.js?v=20261202010000"></script>
 <script src="wt-firstrun.js?v=20261202140000"></script>
 <script src="wt-export.js?v=20261202010000"></script>
@@ -373,15 +412,17 @@
 <script src="cleanup.js?v=20261202010000"></script>
 <script src="uitext.js?v=20261202010000"></script>
 <script>
-/* __hashRoute: 用 #opt / #opt3 / #save / #blog / #special 直接打开界面(调试/对比用) */
+/* __hashRoute: 用 #opt / #opt3 / #save / #blog / #special / #novel / #vd 直接打开界面(调试/对比用) */
 window.addEventListener("load", function () {
   var h = (location.hash || "").replace("#", "");
   if (!h) return;
   setTimeout(function () {
     try { window.__endIntro && window.__endIntro(); } catch (e) {}
-    /* #special 是标题页原地换子菜单，不点「开始游戏」 */
-    if (h === "special") {
-      if (window.__openSpecial) window.__openSpecial();
+    /* #special / #novel / #vd 都是标题页原地换菜单，不点「开始游戏」 */
+    if (h === "special" || h === "novel" || h === "vd") {
+      if (h === "special" && window.__openSpecial) window.__openSpecial();
+      else if (h === "novel" && window.__openNovel) window.__openNovel();
+      else if (h === "vd" && window.__openVD) window.__openVD();
       return;
     }
     var st = document.querySelector('[data-act="start"]');

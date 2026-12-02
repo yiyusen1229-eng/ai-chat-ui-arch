@@ -1,22 +1,22 @@
 # -*- coding: utf-8 -*-
-"""特别模式子菜单用图：生成「电子小说 / Voice Drama / 返回」三个按钮的文字贴图。
+"""特别模式菜单用图：全部从解包素材 T0100 裁（电子小说 / Voice Drama / 返回，以及两页列表）。
 
 标题菜单的按钮文字是**贴图**（assets/menu/*.png：白字 + 深色描边，悬停金色），
-新加的三个按钮要和原有四项完全同款，所以也走同一套：白/金两张、透明底、
-高度统一 30px（CSS 里按 21.5px 显示）。
+所以这里也走同一套：白/金两张、透明底、高度统一 30px（CSS 里按 21.5px 显示）。
 
-字从哪来：**优先从解包素材里裁**（推荐）
+字从哪来：**从解包素材 T0100 裁**（推荐）
     特别模式（WA2 Special Contents）的菜单字在 `T0100.tga`（800x1040）：
     两列 = 常态（左，白字）/ 悬停（右，金字），每行一条菜单项；
-    汉化补丁把这张图整体换成了中文，行号（按 alpha 切的行带）对应：
-        1 = 电子小说   2 = Voice Drama   22 = 返回
-    （0 Mini AfterStory / 3 追加剧情 / 21 系统设置 / 23 结束游戏）
+    汉化补丁把这张图整体换成了中文。行号是「按 alpha 切出来的行带」下标：
+        0 Mini AfterStory   1 电子小说   2 Voice Drama   3 追加剧情
+        4/5 幸せへと戻る道 / 進む道   6-9 小说标题
+        10 有两条（歌を忘れた偶像 带读音 + 雪菜姫の受難…）
+        11 台風一過  12 もう、ホワイトアルバム  13-18 Voice Drama 六篇
+        19 不倶戴天の君へ  20 继续游戏  21 系统设置  22 返回  23 结束游戏  24 届かない恋
     解包位置是本机的 `other/dev/game_pak/gh/gcn_unpack/T0100.tga`（gcn.pak 解出来的）；
-    别的机器上用环境变量 `WA2_T0100` 指过去，找不到就退回下面的烘字方案。
-
-烘字兜底（找不到 T0100 时）：
-    中文 —— 补丁字模 subfont.tga（和游戏里中文同一个字体），缺字回退微软雅黑；
-    Voice Drama —— Times New Roman Bold Italic（原版菜单就是这套衬线拉丁）。
+    别的机器用环境变量 `WA2_T0100` 指过去。找不到 T0100 时：
+      · 三个主按钮（电子小说 / Voice Drama / 返回）退回用补丁字模现烘；
+      · 两页列表的字是日文标题，没法用中文补丁字模烘，直接跳过（保留旧图）。
 
 用法：
     python tools/make_menu_assets.py            # 生成全部（自动选源）
@@ -40,13 +40,40 @@ LATIN_FONT = r"C:/Windows/Fonts/timesbi.ttf"   # Times New Roman Bold Italic
 LATIN_SIZE = 30
 STROKE = 2
 
-# 名字 -> T0100 行号 / 烘字兜底的文字
-# 行号是「按 alpha 切出来的行带」下标（那条两行的条目会合并成一个带，所以别按目测数）
+# ---- 特别模式子菜单三个主按钮（T0100 行号 / 烘字兜底文字）----
 ITEMS = {
-    "novel": {"row": 1,  "kind": "cn",    "text": "电子小说"},
-    "voice": {"row": 2,  "kind": "latin", "text": "Voice Drama"},
-    "back":  {"row": 22, "kind": "cn",    "text": "返回"},
+    "novel": {"row": (1, 0),  "kind": "cn",    "text": "电子小说"},
+    "voice": {"row": (2, 0),  "kind": "latin", "text": "Voice Drama"},
+    "back":  {"row": (22, 0), "kind": "cn",    "text": "返回"},
 }
+
+# ---- 电子小说页：9 部（名字, T0100 行号）。左列 5 部 / 右列 4 部，最后一部居中 ----
+# 行号写 (band, sub)，或者 (band, sub, y0, y1) 再在行内裁一条（n8 下面有一行小读音
+# 「アイドル」，只取正文，否则整条被读音撑高、缩得比别的标题小一圈）
+NOVEL_ITEMS = [
+    ("n0", "彼の神様、あいつの救世主", (6, 0)),
+    ("n1", "届かない恋、届いた", (24, 0)),
+    ("n2", "雪が解け、そして雪が降るまで", (7, 0)),
+    ("n3", "雪菜姫の受難と大臣の悪巧み", (10, 1)),
+    ("n4", "祭りの後～雪菜の三十分～", (8, 0)),
+    ("n5", "台風一過の小春日和", (11, 0)),
+    ("n6", "Twinkle Snow～夢想～", (9, 0)),
+    ("n7", "もう、ホワイトアルバムの季節じゃない", (12, 0)),
+    ("n8", "歌を忘れた偶像", (10, 0, 401, 424)),
+]
+
+# ---- Voice Drama 页：六篇 + 系统设置 / 返回 ----
+VD_ITEMS = [
+    ("v0", "祭りの前～ふたりの二十四時間～", (13, 0)),
+    ("v1", "祭りの日～舞台の下の物語～", (14, 0)),
+    ("v2", "一泊二日の凱旋", (15, 0)),
+    ("v3", "再会と贖罪のニューイヤー", (16, 0)),
+    ("v4", "2016年の大晦日", (17, 0)),
+    ("v5", "幸せの日～ベッドの上の物語～", (18, 0)),
+]
+FOOTER_ITEMS = [
+    ("sopt", "系统设置", (21, 0)),   # 系统设置
+]
 
 T0100_CANDIDATES = [
     os.environ.get("WA2_T0100", ""),
@@ -62,27 +89,58 @@ def find_t0100():
     return None
 
 
-def t0100_rows(im):
-    """按 alpha 找每一条菜单文字的行带（行距约 40px，共 25 条）。"""
+def t0100_bands(im):
+    """按 alpha 切行带；返回 [(y0, y1), ...]（行距约 40px）。"""
     a = im.split()[3]
-    rows = []
-    inrow = False
+    out = []
+    inband = False
     for y in range(im.height):
         has = any(a.getpixel((x, y)) > 8 for x in range(0, im.width, 2))
-        if has and not inrow:
+        if has and not inband:
             start = y
-            inrow = True
-        elif not has and inrow:
-            rows.append((start, y - 1))
-            inrow = False
-    if inrow:
-        rows.append((start, im.height - 1))
-    return rows
+            inband = True
+        elif not has and inband:
+            out.append((start, y - 1))
+            inband = False
+    if inband:
+        out.append((start, im.height - 1))
+    return out
 
 
-def t0100_crop(im, rows, row, hover):
-    """取第 row 条：常态取左半（白字），悬停取右半（金字）。"""
-    y0, y1 = rows[row]
+def t0100_subs(im, band):
+    """一条行带里可能有两条（第 10 条：偶像题名带读音 + 雪菜姫）。
+
+    中缝不一定全空——「歌を忘れた偶像」上面还有一行小读音（アイドル），
+    所以按「行像素量掉到峰值 25% 以下的中间低带」切，低带并给上一条（读音属于题名）。
+    """
+    a = im.split()[3]
+    y0, y1 = band
+    counts = []
+    for y in range(y0, y1 + 1):
+        counts.append(sum(1 for x in range(0, im.width, 2) if a.getpixel((x, y)) > 8))
+    mx = max(counts) or 1
+    low = [i for i, c in enumerate(counts) if c <= mx * 0.25]
+    runs = []
+    i = 0
+    while i < len(low):
+        j = i
+        while j + 1 < len(low) and low[j + 1] == low[j] + 1:
+            j += 1
+        if low[i] > 1 and low[j] < len(counts) - 2 and (low[j] - low[i] + 1) >= 3:
+            runs.append((low[i], low[j]))
+        i = j + 1
+    subs = []
+    start = y0
+    for a0, b0 in runs:
+        subs.append((start, y0 + b0))
+        start = y0 + b0 + 1
+    subs.append((start, y1))
+    return [(x, y) for x, y in subs if y >= x]
+
+
+def t0100_crop(im, subs, hover):
+    """取一条：常态取左半（白字），悬停取右半（金字）。"""
+    y0, y1 = subs
     x0, x1 = (im.width // 2, im.width) if hover else (0, im.width // 2)
     band = im.crop((x0, y0, x1, y1 + 1))
     bb = band.split()[3].getbbox()
@@ -97,9 +155,22 @@ def align_ink(im, target=INK_H):
         return im
     k = float(target) / (bb[3] - bb[1])
     im = im.resize((max(1, round(im.width * k)), max(1, round(im.height * k))), Image.LANCZOS)
-    out = Image.new("RGBA", (im.width, TARGET_H), (0, 0, 0, 0))
-    out.alpha_composite(im, (0, max(0, (TARGET_H - im.height) // 2)))
+    out = Image.new("RGBA", (im.width, max(TARGET_H, im.height)), (0, 0, 0, 0))
+    out.alpha_composite(im, (0, max(0, (out.height - im.height) // 2)))
     return out
+
+
+def same_size(off, on):
+    """常态/悬停两张对齐到同一尺寸（悬停时按钮宽度不变，底框不会左右跳）。"""
+    w = max(off.width, on.width)
+    h = max(off.height, on.height)
+
+    def pad(im):
+        out = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+        out.alpha_composite(im, ((w - im.width) // 2, (h - im.height) // 2))
+        return out
+
+    return pad(off), pad(on)
 
 
 # ---------------------------------------------------------------- 烘字兜底
@@ -140,15 +211,18 @@ def tint(im, color):
     return out
 
 
-def same_size(off, on):
-    """常态/悬停两张对齐到同一尺寸（悬停时按钮宽度不变，底框不会左右跳）。"""
-    w = max(off.width, on.width)
-    h = max(off.height, on.height)
-    def pad(im):
-        out = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-        out.alpha_composite(im, ((w - im.width) // 2, (h - im.height) // 2))
-        return out
-    return pad(off), pad(on)
+def all_items():
+    """(资源名, 行号, 中文/英文兜底文字) —— 主按钮 + 两页列表 + 页脚。"""
+    for name, cfg in ITEMS.items():
+        yield name, cfg["row"], cfg.get("text") or ""
+    for name, _title, row in NOVEL_ITEMS + VD_ITEMS + FOOTER_ITEMS:
+        yield name, row, ""
+
+
+def save_pair(off, on, name):
+    os.makedirs(OUT, exist_ok=True)
+    off.save(os.path.join(OUT, name + ".png"))
+    on.save(os.path.join(OUT, name + "_on.png"))
 
 
 def main():
@@ -161,24 +235,30 @@ def main():
     if t0100:
         print("字来源：解包图集", t0100)
         im = Image.open(t0100).convert("RGBA")
-        rows = t0100_rows(im)
-        print("  尺寸", im.size, "找到", len(rows), "条菜单行")
-        for name, cfg in ITEMS.items():
-            print("  %-6s row %-2d %-12s" % (name, cfg["row"], cfg["text"]))
+        bands = t0100_bands(im)
+        print("  尺寸", im.size, "找到", len(bands), "条行带")
         if args.check:
             return 0
-        os.makedirs(OUT, exist_ok=True)
-        for name, cfg in ITEMS.items():
-            off = align_ink(t0100_crop(im, rows, cfg["row"], False))
-            on = align_ink(t0100_crop(im, rows, cfg["row"], True))
+        for name, row, _text in all_items():
+            if isinstance(row, tuple):
+                band, sub = row[0], row[1]
+                ytrim = row[2:4] if len(row) >= 4 else None
+            else:
+                band, sub, ytrim = row, 0, None
+            subs = t0100_subs(im, bands[band])
+            if sub >= len(subs):
+                print("  跳过 %s：行 %s 只有 %d 段" % (name, row, len(subs)))
+                continue
+            subband = (ytrim[0], ytrim[1] - 1) if ytrim else subs[sub]
+            off = align_ink(t0100_crop(im, subband, False))
+            on = align_ink(t0100_crop(im, subband, True))
             off, on = same_size(off, on)
-            off.save(os.path.join(OUT, name + ".png"))
-            on.save(os.path.join(OUT, name + "_on.png"))
-            print("  %-6s %s / %s" % (name, off.size, on.size))
+            save_pair(off, on, name)
+            print("  %-8s %-10s %s" % (name, str(row), off.size))
         print("已写入", OUT)
         return 0
 
-    # ---- 兜底：用补丁字模烘 ----
+    # ---- 兜底：用补丁字模烘（只有三个主按钮有中/英文字，列表是日文标题，跳过）----
     assets = runtime_assets()
     if not assets:
         print("找不到补丁字模：program/build_env/assets/subfont.tga 不存在，先跑一次程序或 run_dev.py")
@@ -192,19 +272,13 @@ def main():
     if sub_render.atlas_coverage() < 100:
         print("补丁字模没加载起来（覆盖率 %d）" % sub_render.atlas_coverage())
         return 1
-    if not os.path.isfile(LATIN_FONT):
-        print("缺字体：", LATIN_FONT)
-        return 1
     print("字来源：字模烘字（没找到 T0100；%d 字，%s）" % (sub_render.atlas_coverage(), assets))
     if args.check:
         return 0
-
-    os.makedirs(OUT, exist_ok=True)
     for name, cfg in ITEMS.items():
         img = render_cn(cfg["text"], sub_render) if cfg["kind"] == "cn" else render_latin(cfg["text"])
-        img.save(os.path.join(OUT, name + ".png"))
-        tint(img, GOLD).save(os.path.join(OUT, name + "_on.png"))
-        print("  %-6s %-14s %s" % (name, cfg["text"], img.size))
+        save_pair(img, tint(img, GOLD), name)
+        print("  %-8s %-14s %s" % (name, cfg["text"], img.size))
     print("已写入", OUT)
     return 0
 

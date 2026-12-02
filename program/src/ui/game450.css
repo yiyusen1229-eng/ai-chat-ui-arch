@@ -118,6 +118,43 @@ html, body {
 /* 悬停金字图是绝对定位的，要跟着一起居中（否则贴到框左边） */
 #specialMenu button .on { left:50%; transform:translateX(-50%); }
 
+/* 电子小说 / Voice Drama 两页（点子菜单里的按钮原地换上来；没有看到这两页就不渲染） */
+#novelMenu, #vdMenu { position:absolute; z-index:5; }
+#novelMenu { display:none; left:26px; top:30px; width:748px; }
+#novelMenu .cols { display:grid; grid-template-columns:1fr 1fr; column-gap:16px; }
+#novelMenu .col { display:flex; flex-direction:column; align-items:center; gap:9px; }
+#novelMenu .wide { display:flex; justify-content:center; margin-top:9px; }
+#novelMenu .wide.foot { margin-top:16px; }
+#vdMenu { display:none; left:0; right:0; top:34px; flex-direction:column; align-items:center; gap:9px; }
+#vdMenu button { margin-top:0; }
+
+/* 列表条目：字图高度和主菜单一致，底框按字宽往两边各撑 28px（长标题的框跟着变宽） */
+#novelMenu button, #vdMenu button {
+  position:relative; display:inline-flex; align-items:center; justify-content:center;
+  background:none; border:none; outline:none; cursor:pointer; padding:0; line-height:0;
+  transition:transform .18s;
+}
+#novelMenu button img, #vdMenu button img { display:block; height:21.5px; width:auto; }
+#novelMenu button .on, #vdMenu button .on {
+  display:none; position:absolute; left:50%; top:50%; transform:translate(-50%,-50%);
+}
+#novelMenu button:hover .off, #vdMenu button:hover .off { visibility:hidden; }
+#novelMenu button:hover .on, #vdMenu button:hover .on { display:block; }
+#novelMenu button:hover, #vdMenu button:hover { transform:translateX(1.8px); }
+#novelMenu button::before, #vdMenu button::before {
+  content:"";
+  position:absolute; left:-28px; right:-28px; top:50%;
+  transform:translateY(-50%);
+  height:17.5px;
+  background-image:url("assets/ui/menu_strip_off.png");
+  background-size:100% 100%;
+  background-repeat:no-repeat;
+  z-index:-1;
+}
+#novelMenu button:hover::before, #vdMenu button:hover::before {
+  background-image:url("assets/ui/menu_strip_on.png");
+}
+
 /* Title Menu：游戏原版 T0201 第一格（288x40） */
 #titleMenuLabel {
   position:absolute; left:310px; width:180px;

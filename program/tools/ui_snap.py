@@ -156,6 +156,34 @@ STEPS = [
   return true;
 })()
 """, 1400),
+
+    # 电子小说页（点子菜单里的「电子小说」换上的两列 9 部）
+    ("novel", """
+(function(){
+  window.__snapPrep();
+  try { window.__closeScreens && window.__closeScreens(); } catch (e) {}
+  try {
+    var i = document.getElementById("introScreen"); if (i) i.classList.remove("active");
+    var t = document.getElementById("titleScreen"); if (t) t.classList.add("active");
+  } catch (e) {}
+  if (window.__openNovel) window.__openNovel();
+  return true;
+})()
+""", 1400),
+
+    # Voice Drama 页（六篇 + 系统设置 / 返回，单列居中）
+    ("vd", """
+(function(){
+  window.__snapPrep();
+  try { window.__closeScreens && window.__closeScreens(); } catch (e) {}
+  try {
+    var i = document.getElementById("introScreen"); if (i) i.classList.remove("active");
+    var t = document.getElementById("titleScreen"); if (t) t.classList.add("active");
+  } catch (e) {}
+  if (window.__openVD) window.__openVD();
+  return true;
+})()
+""", 1400),
 ]
 
 FINGERPRINT_JS = """
