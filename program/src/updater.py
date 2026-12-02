@@ -479,6 +479,49 @@ def schedule_restart(delay=1.5, hard_exit=False):
         threading.Thread(target=_bye, daemon=True).start()
 
 
+# ---------------------------------------------------------------- 界面文件同步
+# 打包版的界面文件在 _internal/ui2（build 时把 src/ui + res/assets 拷进去），
+# 而「代码版更新/打补丁」只动 program/src —— 12-02 那次用户实测：
+# 一键更新后后端是 12-02.1，但「环境设置 → 文本语言（对话框/回想）」还是没有，
+# 因为 menubar.js 还在旧的 ui2 里。所以更新/打补丁之后要把 src/ui 的界面文件
+# 同步进 ui2（**只同步源码类文件，不碰 ui2/assets 那 1.4GB 素材**），再重启。
+UI_SKIP = ("assets", "text_cache", "__pycache__", ".DS_Store")
+
+
+def ui_dst():
+    """打包版界面目录：_MEIPASS/ui2（onedir 就是 <exe>/_internal/ui2）；源码模式返回空。"""
+    if not _frozen():
+        return ""
+    base = getattr(sys, "_MEIPASS", "") or ROOT
+    d = os.path.join(base, "ui2")
+    return d if os.path.isdir(d) else ""
+
+
+def mirror_ui(dst=None):
+    """把 program/src/ui 下的界面文件同步进打包版 ui2；返回同步了几个文件。"""
+    dst = dst or ui_dst()
+    src = os.path.join(ROOT, "program", "src", "ui")
+    if not (dst and os.path.isdir(src) and os.path.isdir(dst)):
+        return 0
+    n = 0
+    for fn in os.listdir(src):
+        p = os.path.join(src, fn)
+        if not os.path.isfile(p) or fn in UI_SKIP:
+            continue
+        try:
+            shutil.copy2(p, os.path.join(dst, fn))
+            n += 1
+        except Exception:
+            pass
+    if n:
+        try:
+            import applog
+            applog.info("更新后同步界面文件 %d 个 → %s" % (n, dst))
+        except Exception:
+            pass
+    return n
+
+
 # ---------------------------------------------------------------- 打补丁
 def patch_supported():
     """能不能给这个安装形态打补丁（源码安装 / 带 program/src 的打包版）"""
@@ -513,6 +556,8 @@ def apply_patch_text(text):
     res = patchkit.apply_to(root, text)
     res["backup"] = backup
     res["root"] = root
+    if res.get("ok"):
+        res["ui"] = mirror_ui()          # 补丁改了 src/ui 的话，同步进打包版 ui2
     return res
 
 
@@ -552,8 +597,10 @@ def apply(zip_url=None, wait=False):
             _set(running=False, ok=True, version=res.get("version", ""),
                  percent=100, message=res.get("message") or "完成", **extra)
             if not ok and frozen_src_mode():
-                # 源码版便携包：代码换好了，自动重启让新代码生效
-                _set(message="已更新到 %s，正在重启程序" % (res.get("version") or ""))
+                # 源码版便携包：代码换好了，界面文件还在 ui2 里 —— 一起同步 + 自动重启
+                n_ui = mirror_ui()
+                _set(message="已更新到 %s（界面文件同步 %d 个），正在重启程序"
+                     % (res.get("version") or "", n_ui))
                 schedule_restart(delay=1.5, hard_exit=True)
         except Exception as e:
             _set(running=False, ok=False, error="%s: %s" % (type(e).__name__, e),

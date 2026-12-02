@@ -134,6 +134,15 @@ if os.path.isdir(_docs):
     shutil.copytree(_docs, os.path.join(OUTDIR, "other", "docs"), dirs_exist_ok=True,
                     ignore=shutil.ignore_patterns("patches", "examples"))
 
+# 5b. 更新能力自身模块另存一份 update_keep/：launcher 会**永远优先**用这份，
+#     否则「一键更新」拉 GitHub 公开代码时会把它们覆盖掉（更新能力自己把自己冲没）。
+_keep = os.path.join(OUTDIR, "update_keep")
+os.makedirs(_keep, exist_ok=True)
+for _f in ("updater.py", "api_update.py", "patchkit.py"):
+    _p = os.path.join(SRC, _f)
+    if os.path.isfile(_p):
+        shutil.copy2(_p, os.path.join(_keep, _f))
+
 
 def _copy_into(src, name):
     if not os.path.exists(src):
