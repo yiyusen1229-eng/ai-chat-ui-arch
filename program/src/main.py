@@ -2017,6 +2017,11 @@ def main(prefer_port=None):
     _clear_text_cache()
     _write_asset_report()
     try:
+        import updater as _upd
+        _upd.cleanup_stale()             # 上次整包自更新留下的临时目录
+    except Exception:
+        pass
+    try:
         import glyph_atlas as _ga
         _ga.ensure_async()               # 字模图集：后台检查/重建，不挡开窗
     except Exception:

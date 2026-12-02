@@ -351,6 +351,63 @@ def _run(tmp):
     finally:
         api_update._seen_path = orig_seen_path
 
+    print("[打包版整包自更新] 下载好的新包解压 → 批处理等退出后替换 → 用户数据不动")
+    orig_frozen2 = updater._frozen
+    orig_root, orig_work = updater.ROOT, updater.WORK
+    try:
+        updater._frozen = lambda: True
+        check("解包版：有 https 地址就支持自更新",
+              updater.portable_supported("https://x/y/wa2.zip") is True)
+        check("解包版：地址为空就不支持", updater.portable_supported("") is False)
+
+        sb = os.path.join(tmp, "sb")
+        app = os.path.join(sb, "app")
+        write(os.path.join(app, "和纱.exe"), "OLD EXE")
+        write(os.path.join(app, "_internal", "old.dll"), "old")
+        write(os.path.join(app, "config.json"), '{"api_key":"user-key"}')
+        write(os.path.join(app, "prefs.json"), '{"ui_alpha":0.8}')
+        write(os.path.join(app, "characters", "c1", "sessions", "s1.json"), '{"messages":[]}')
+        write(os.path.join(app, "logs", "a.log"), "log")
+        write(os.path.join(app, "update_seen.json"), '{"ack":true}')
+        new = os.path.join(sb, "newpkg", "和纱_9999-01-01.0_test")
+        write(os.path.join(new, "和纱.exe"), "NEW EXE")
+        write(os.path.join(new, "_internal", "new.dll"), "new")
+        write(os.path.join(new, "config.json"), '{"api_key":""}')
+        write(os.path.join(new, "新增文件.txt"), "x")
+        # 先验证 _portable_stage 能认出包根 / exe
+        zp = os.path.join(sb, "pkg.zip")
+        with zipfile.ZipFile(zp, "w") as z:
+            for dp, _dn, fns in os.walk(os.path.join(sb, "newpkg")):
+                for fn in fns:
+                    p2 = os.path.join(dp, fn)
+                    z.write(p2, os.path.relpath(p2, os.path.join(sb, "newpkg")))
+        work2 = os.path.join(app, "work_scratch")
+        updater.ROOT, updater.WORK = app, work2
+        tmp2 = os.path.join(work2, "portable_update")
+        os.makedirs(tmp2, exist_ok=True)
+        root2, exe2 = updater._portable_stage(zp, tmp2)
+        check("解压新包：找到包根", os.path.basename(root2) == "和纱_9999-01-01.0_test", root2)
+        check("解压新包：找到 exe", exe2 == "和纱.exe", exe2)
+        bat = updater._write_portable_batch(tmp2)
+        check("批处理写出来了", os.path.isfile(bat))
+        r = subprocess.run(["cmd.exe", "/c", bat, root2, app, exe2, tmp2],
+                           env=dict(os.environ, WA2_UPD_NO_RESTART="1"),
+                           capture_output=True, text=True, timeout=120)
+        check("批处理替换成功", r.returncode == 0, (r.returncode, (r.stdout or "")[-300:]))
+        check("exe 换成新的", read(os.path.join(app, "和纱.exe")) == "NEW EXE")
+        check("新包的 _internal 文件进来了",
+              os.path.isfile(os.path.join(app, "_internal", "new.dll")))
+        check("新包带的新文件进来了", os.path.isfile(os.path.join(app, "新增文件.txt")))
+        check("用户 config.json 没被覆盖",
+              read(os.path.join(app, "config.json")) == '{"api_key":"user-key"}')
+        check("存档没动", os.path.isfile(os.path.join(app, "characters", "c1", "sessions", "s1.json")))
+        check("日志没动", os.path.isfile(os.path.join(app, "logs", "a.log")))
+        check("update_seen 没动", read(os.path.join(app, "update_seen.json")) == '{"ack":true}')
+        check("zip 已清掉", not os.path.isfile(os.path.join(tmp2, "master.zip")))
+    finally:
+        updater._frozen = orig_frozen2
+        updater.ROOT, updater.WORK = orig_root, orig_work
+
     print()
     if FAILS:
         print("失败 %d 项：%s" % (len(FAILS), " / ".join(FAILS)))

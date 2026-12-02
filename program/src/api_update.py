@@ -33,6 +33,7 @@ import updater
 
 REMIND_DAYS = 3          # 同一版本「看到过但没点」时隔几天再提醒（改这个 = 改行为）
 SEEN_FILE = "update_seen.json"
+_STATE = {"portable_url": ""}   # 最近一次查到的便携包下载地址（version.json 的 portable_url）
 
 
 # ---------------------------------------------------------------- 更新日志
@@ -163,11 +164,20 @@ class UpdateApi:
                 # utf-8-sig：version.json 被记事本存过就会带 BOM（实测踩过）
                 d = json.loads(r.read().decode("utf-8-sig"))
             latest = str(d.get("version") or "").strip()
+            # WA2_PORTABLE_URL：临时覆盖（本机试打包版自更新，或不想把它写进公开 version.json）
+            port_url = (os.environ.get("WA2_PORTABLE_URL")
+                        or str(d.get("portable_url") or "")).strip()
+            _STATE["portable_url"] = port_url
+            if info["portable"]:
+                # 打包版有 portable_url 就能整包自更新（下载新包→退出后替换→重启）
+                info["auto"] = updater.portable_supported(port_url)
+                info["hint"] = ("打包版：点一下自动下载新版本，退出后替换文件并重启" if info["auto"]
+                                else "打包版（exe）：version.json 没给 portable_url，只能打开下载页")
             if latest:
                 info["latest"] = latest
                 info["newer"] = _ver.ver_key(latest) > _ver.ver_key(_ver.VERSION)
                 # 打包版优先用 portable_url（下载新压缩包的地方），源码安装用补丁页
-                info["url"] = ((d.get("portable_url") if info["portable"] else "")
+                info["url"] = ((port_url if info["portable"] else "")
                                or d.get("url") or _ver.PATCH_URL)
                 info["notes"] = str(d.get("notes") or "")[:200]
                 if info["newer"]:
@@ -225,16 +235,20 @@ class UpdateApi:
         return self._json({"ok": True, "version": seen.get("version") or ""})
 
     def _update_apply(self):
-        """一键更新：后台跑，前端用 /api/update/status 轮询。"""
+        """一键更新：后台跑，前端用 /api/update/status 轮询。
+
+        源码安装：git / zip 覆盖代码；
+        打包版：整包自更新（下载新 zip → 解压 → 退出后批处理替换 → 重启）。
+        """
         try:
             st = updater.detect()
+            if st.get("mode") == "portable":
+                p = updater.apply_portable(_STATE.get("portable_url") or "")
+                return self._json({"ok": True, "started": True, "mode": "portable",
+                                   "portable": True, "progress": p})
             if not st.get("can_auto"):
                 detail = st.get("git_detail") or "无法自动更新"
-                if st.get("mode") == "portable":
-                    detail += "：请下载新的压缩包，解压后替换整个文件夹"
-                return self._json({"ok": False,
-                                   "portable": st.get("mode") == "portable",
-                                   "error": detail})
+                return self._json({"ok": False, "portable": False, "error": detail})
             p = updater.apply()
             return self._json({"ok": True, "started": True,
                                "mode": st.get("mode"), "progress": p})

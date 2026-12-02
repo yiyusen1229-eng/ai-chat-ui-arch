@@ -144,12 +144,12 @@ def _restore(dst, made):
 
 
 # ---------------------------------------------------------------- zip 模式
-def _download_zip(url, dst_dir):
+def _download_zip(url, dst_dir, timeout=120, tag=""):
     import urllib.request
     os.makedirs(dst_dir, exist_ok=True)
     zp = os.path.join(dst_dir, "master.zip")
     req = urllib.request.Request(url, headers={"User-Agent": "WA2-Kazusa-Bot"})
-    with urllib.request.urlopen(req, timeout=120) as r, io.open(zp, "wb") as f:
+    with urllib.request.urlopen(req, timeout=timeout) as r, io.open(zp, "wb") as f:
         total = int(r.headers.get("Content-Length") or 0)
         got = 0
         while True:
@@ -159,8 +159,8 @@ def _download_zip(url, dst_dir):
             f.write(buf)
             got += len(buf)
             if total:
-                _set(percent=min(60, int(got * 60 / total)),
-                     message="下载中 %.1f / %.1f MB" % (got / 1048576.0, total / 1048576.0))
+                _set(percent=min(70, int(got * 70 / total)),
+                     message=(tag + " %.1f / %.1f MB" % (got / 1048576.0, total / 1048576.0)))
     return zp
 
 
@@ -270,6 +270,147 @@ def _apply_git():
     ver = _local_version()
     _set(stage="完成", percent=100, message="已更新到 %s，重启程序生效" % ver)
     return {"ok": True, "mode": "git", "version": ver, "backup": dst}
+
+
+# ---------------------------------------------------------------- 打包版「整包自更新」
+# 打包版（exe）改不了自己的代码，但可以整包换：
+#   下载新的便携包 zip → 解压 → 起一个批处理，等本进程退出后把整个包覆盖过去 → 重启 exe。
+# 用户数据一个都不碰：characters/（存档/角色）、config.json、prefs/memory/fewshot、
+# logs/、cache/、update_seen.json、work_scratch/ 都在 robocopy 的排除表里。
+PORTABLE_KEEP_DIRS = ("characters", "logs", "cache", "work_scratch", "sessions")
+PORTABLE_KEEP_FILES = ("config.json", "prefs.json", "memory.json", "fewshot.json",
+                       "update_seen.json")
+
+
+def _http_url(url):
+    return isinstance(url, str) and url.lower().startswith(("http://", "https://"))
+
+
+def portable_supported(zip_url):
+    """打包版能不能整包自更新：有 http(s) 下载地址就支持（地址来自 version.json 的 portable_url）"""
+    return _frozen() and _http_url(zip_url)
+
+
+def cleanup_stale():
+    """上上次自更新留下的临时目录（下载的 zip / 解压出来的新包）在启动时清掉。"""
+    d = os.path.join(WORK, "portable_update")
+    if os.path.isdir(d) and not progress().get("running"):
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def _portable_stage(zip_path, tmp):
+    """解压便携包 zip，返回 (新包根目录, exe 文件名)。"""
+    _set(stage="解压", percent=72, message="解压新版本")
+    x = os.path.join(tmp, "x")
+    shutil.rmtree(x, ignore_errors=True)
+    with zipfile.ZipFile(zip_path) as z:
+        z.extractall(x)
+    tops = [d for d in os.listdir(x) if os.path.isdir(os.path.join(x, d))]
+    if not tops:
+        raise RuntimeError("压缩包里没有顶层目录")
+    new_root = os.path.join(x, tops[0])
+    me = os.path.basename(os.path.abspath(sys.executable))
+    exe = os.path.join(new_root, me)
+    if not os.path.isfile(exe):
+        cand = [f for f in os.listdir(new_root) if f.lower().endswith(".exe")]
+        if not cand:
+            raise RuntimeError("新包里找不到 exe")
+        exe = cand[0]
+    return new_root, os.path.basename(exe)
+
+
+def _write_portable_batch(tmp):
+    """生成替换用的批处理（**纯 ASCII**：路径都从命令行参数 %1~%4 传进来）。
+
+    为什么不在 bat 里写死路径：bat 是文本文件，cmd 按当前代码页（有的机器是
+    65001）逐行读，路径里的中文（比如「和纱_…」）会和文件编码打架，robocopy 直接
+    找不到源目录（实测踩过）。命令行参数在 Windows 内部是 UTF-16，不受代码页影响。
+
+    为什么不用 tasklist 等 PID 退出：`tasklist | find PID` 在无控制台的分离进程里
+    会一直转（实测卡了十几分钟），改成「robocopy 失败就重试」——exe 还没退干净时
+    覆盖 exe 会失败（errorlevel≥8），等 1 秒再试，最多 40 次。
+    robocopy 只覆盖/新增，不删用户文件；最终失败就保留旧包原样。
+    """
+    lines = [
+        "@echo off",
+        "setlocal",
+        'set "NEW=%~1"',
+        'set "APP=%~2"',
+        'set "EXE=%~3"',
+        'set "TMPD=%~4"',
+        "set TRIES=0",
+        ":copy",
+        'robocopy "%NEW%" "%APP%" /E /COPY:DAT /R:2 /W:1 /XD characters logs cache '
+        'work_scratch sessions /XF config.json prefs.json memory.json fewshot.json '
+        'update_seen.json >nul',
+        "if not errorlevel 8 goto ok",
+        "set /a TRIES+=1",
+        "if %TRIES% GEQ 40 goto fail",
+        "ping -n 2 127.0.0.1 >nul",
+        "goto copy",
+        ":ok",
+        'if "%WA2_UPD_NO_RESTART%"=="1" goto done',
+        'start "" "%APP%\\%EXE%"',
+        ":done",
+        'del /f /q "%TMPD%\\master.zip" >nul 2>&1',
+        "exit /b 0",
+        ":fail",
+        "exit /b 1",
+    ]
+    bat = os.path.join(tmp, "apply_update.bat")
+    with io.open(bat, "w", encoding="ascii", errors="replace", newline="\r\n") as f:
+        f.write("\r\n".join(lines) + "\r\n")
+    return bat
+
+
+def _spawn_detached(bat, new_root, exe_name):
+    """把批处理甩到一边跑：不继承我们的控制台、不随进程退出被杀。"""
+    flags = 0
+    for name in ("DETACHED_PROCESS", "CREATE_NEW_PROCESS_GROUP", "CREATE_NO_WINDOW"):
+        flags |= int(getattr(subprocess, name, 0))
+    subprocess.Popen(["cmd.exe", "/c", bat, new_root, ROOT, exe_name, os.path.dirname(bat)],
+                     cwd=ROOT, close_fds=True, creationflags=flags)
+
+
+def apply_portable(zip_url=None):
+    """打包版整包自更新：下载 → 解压 → 起批处理 → 本进程退出让它替换并重启。"""
+    if not _frozen():
+        raise RuntimeError("只有打包版才走整包自更新")
+    if not _http_url(zip_url):
+        raise RuntimeError("没有下载地址：version.json 的 portable_url 是空的")
+    if progress().get("running"):
+        return progress()
+    _set(running=True, stage="下载", percent=1, message="准备下载新版本",
+         ok=None, error="", version="", mode="portable", started=time.time())
+    tmp = os.path.join(WORK, "portable_update")
+    shutil.rmtree(tmp, ignore_errors=True)
+    os.makedirs(tmp, exist_ok=True)
+
+    def run():
+        try:
+            zp = _download_zip(zip_url, tmp, timeout=3600, tag="下载新版本")
+            new_root, exe_name = _portable_stage(zp, tmp)
+            _set(stage="替换", percent=92, message="新版本已下好，程序即将退出并替换文件")
+            bat = _write_portable_batch(tmp)
+            _spawn_detached(bat, new_root, exe_name)
+            _set(running=False, ok=True, percent=100, version="",
+                 message="新版本已就绪，正在退出更新")
+            time.sleep(2.0)          # 留一点时间让前端读到「已就绪」
+            os._exit(0)              # 进程退干净，批处理才能覆盖 exe
+        except Exception as e:
+            _set(running=False, ok=False, error="%s: %s" % (type(e).__name__, e),
+                 message="更新失败")
+            shutil.rmtree(tmp, ignore_errors=True)
+            try:
+                import applog
+                applog.warn("打包版自更新失败: %s" % e)
+            except Exception:
+                pass
+
+    global _THREAD
+    _THREAD = threading.Thread(target=run, daemon=True)
+    _THREAD.start()
+    return progress()
 
 
 def _local_version():

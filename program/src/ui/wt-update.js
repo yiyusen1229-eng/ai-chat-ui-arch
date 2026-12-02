@@ -98,8 +98,11 @@
     var el = ensureChip();
     if (el) {
       el.classList.remove("done");
-      el.title = state.auto ? "发现新版本，点击直接更新"
-                            : "打包版没法原地更新：点此打开下载页（下次启动还会提醒）；右键忽略这个版本";
+      el.title = !state.auto
+        ? "打包版没法原地更新：点此打开下载页（下次启动还会提醒）；右键忽略这个版本"
+        : (state.portable
+            ? "打包版：点一下自动下载新版本，退出后替换文件并重启"
+            : "发现新版本，点击直接更新");
     }
     setText(label(info));
   }
@@ -162,6 +165,13 @@
           state.updating = false;
           state.done = true;
           var newV = p.version || state.latest;
+          if (state.portable) {
+            /* 打包版：新包下好就退出，交给批处理替换并自动重开 */
+            setText("新版本已就绪，正在退出并替换文件…");
+            var el2 = chip();
+            if (el2) { el2.classList.add("done"); el2.title = "正在退出并替换文件，稍后会自动重开"; }
+            return;
+          }
           setText("已更新到 " + newV + " · 关掉窗口重开生效");
           var el = chip();
           if (el) { el.classList.add("done"); el.title = "更新完成，请重新启动程序"; }
