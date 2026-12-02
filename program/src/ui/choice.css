@@ -186,6 +186,15 @@ body.choiceOpen #toolbar { z-index: 78; }
   isolation: isolate;
   white-space: nowrap;
 }
+/* 文字是固定字模 log_choice.png（bake_ui_text.py 烤的，和发送/动作用同一套），
+   尺寸跟 #sendBtn img 一样是 8.5px 高；按钮默认居中 */
+#choiceBtn img {
+  height: 8.5px !important;
+  width: auto !important;
+  display: inline-block;
+  vertical-align: middle;
+  pointer-events: none;
+}
 #choiceBtn::before {
   content: "";
   position: absolute;

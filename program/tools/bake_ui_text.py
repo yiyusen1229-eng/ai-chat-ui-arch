@@ -45,6 +45,8 @@ ITEMS = {
     "log_act_on":   ("动作：开", 11, True, None),
     "log_act_off":  ("动作：关", 11, True, None),
     "log_send":     ("发送", 11, True, None),
+    # 「选择分支」和发送/动作同一排按钮：也烤成固定字模（7.6px 字号 → 显示 8.5px）
+    "log_choice":   ("选择分支", 11, True, None),
 
     # ---- 特别模式（都是无描边的界面字） ----
     # 数字/字母不在这里重烤：数字用 cost_d0~cost_d9，字母（token）用 cost_token，
