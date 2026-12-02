@@ -286,6 +286,55 @@ def main():
     check("找不到时返回空", miss2 == b"", miss2)
     shutil.rmtree(d6, ignore_errors=True)
 
+    print("[13] 停顿读点：结巴/重复的「、」要保留（2026-12-02「……老、老公大人」没停顿）")
+    stutter = TC._smooth_ja("……老、老公大人")
+    wordy = TC._smooth_ja("宝物、ね。……そう、呼べるのは、まだ、先の話だろ")
+    check("结巴读点保留", stutter == "……老、老公大人", stutter)
+    check("词间读点照旧去掉", wordy == "宝物ね。……そう呼べるのはまだ先の話だろ", wordy)
+    check("省略号/保留读点算停顿标记",
+          TC._has_pause_mark("……老、老公") and not TC._has_pause_mark("今日はいい天気ですね"))
+    real_hp = TC._has_pause_mark
+    TC._has_pause_mark = lambda t: False
+    try:
+        old_key = TC._tts_cache_path("……老、老公大人", "ja", "calm")
+    finally:
+        TC._has_pause_mark = real_hp
+    new_key = TC._tts_cache_path("……老、老公大人", "ja", "calm")
+    check("带停顿的句子换新 key（不复用旧的无停顿音频）", old_key != new_key)
+
+    print("[14] 停顿句按 cut5 切段并加长句间静音（才会真的停）")
+    d7 = tempfile.mkdtemp(prefix="wa2_cut_")
+    TC._TTS_CACHE_DIR = d7
+    captured = {}
+    real_ready4, real_ensure4, real_post4 = TC._ensure_char_model, TC._ready, TC._post
+    real_peak4, real_pick4 = getattr(TC, "_wav_peak", None), TC.pick_ref
+    TC._ready = True
+    TC._ensure_char_model = lambda: True
+    TC._wav_peak = lambda b: 10000
+    TC.pick_ref = lambda emo, target=None: (os.path.join(d7, "ref.wav"), "")
+
+    def fake_post(url, timeout=None, port=0):
+        captured["url"] = url
+        return b"FAKE"
+
+    TC._post = fake_post
+    try:
+        TC._synthesize_inner("……老、老公大人", "ja", 3000, "calm", port=0)
+    finally:
+        TC._ensure_char_model, TC._ready, TC._post = real_ensure4, real_ready4, real_post4
+        if real_peak4 is not None:
+            TC._wav_peak = real_peak4
+        TC.pick_ref = real_pick4
+    from urllib.parse import urlparse as _up, parse_qs as _pq
+    _q = _pq(_up(captured.get("url", "")).query) if captured.get("url") else {}
+    check("停顿句 text_split_method=cut5",
+          (_q.get("text_split_method") or [""])[0] == "cut5", _q.get("text_split_method"))
+    check("停顿句句间静音加长到 0.28s",
+          (_q.get("fragment_interval") or [""])[0] == "0.28", _q.get("fragment_interval"))
+    check("送进模型的文本保留结巴读点",
+          "老、老" in (_q.get("text") or [""])[0], _q.get("text"))
+    shutil.rmtree(d7, ignore_errors=True)
+
     print()
     if FAILS:
         print("失败 %d 项：%s" % (len(FAILS), "、".join(FAILS)))

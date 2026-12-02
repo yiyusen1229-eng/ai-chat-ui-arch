@@ -43,19 +43,27 @@ def main():
     TC._ref_cache = {"h": [("/tmp/x.wav", "いいからそのまま")],
                      "calm": [("/tmp/y.wav", "最初から言ってる。別に、嫌じゃないって")]}
 
-    print("[1] 短句整句合成（40 字以内不切分）")
-    TC.synthesize("その、ゆび、つよく、しすぎ…っ、いたい、のに…っ", "ja", emo="H")
+    print("[1] 短句整句合成（没停顿标点时 40 字以内不切分）")
+    TC.synthesize("そのゆびつよすぎいたいのに", "ja", emo="H")
     q = CAPTURED.get("q") or {}
     check("短句用 cut0", (q.get("text_split_method") or [""])[0] == "cut0", q.get("text_split_method"))
     check("短句确实发了请求", bool(q))
+    CAPTURED.clear()
+    TC.synthesize("……老、老公大人", "ja", emo="calm")
+    q = CAPTURED.get("q") or {}
+    check("带省略号/结巴读点的短句用 cut5（要停顿）",
+          (q.get("text_split_method") or [""])[0] == "cut5", q.get("text_split_method"))
+    check("停顿句句间静音 0.28s", (q.get("fragment_interval") or [""])[0] == "0.28",
+          q.get("fragment_interval"))
+    check("送进模型的文本保留结巴读点", "老、老" in (q.get("text") or [""])[0], q.get("text"))
 
-    print("[2] 切分：有句末标点才按句切（2026-11-24 去读点后改的规则）")
+    print("[2] 切分：有句末标点/省略号才按句切（2026-12-02 保留停顿读点后改的规则）")
     long_text = "まって、まだ、はなす、の、いや…っ、" * 3
     CAPTURED.clear()
     TC.synthesize(long_text, "ja", emo="H")
     q = CAPTURED.get("q") or {}
-    check("没有句末标点的长句也整句合成（读点已被清掉 → cut0）",
-          (q.get("text_split_method") or [""])[0] == "cut0",
+    check("没有句末标点但有省略号的长句也用 cut5（要停）",
+          (q.get("text_split_method") or [""])[0] == "cut5",
           (len(long_text), q.get("text_split_method")))
     CAPTURED.clear()
     TC.synthesize("これは、テスト。もう、いいのか。", "ja", emo="calm")

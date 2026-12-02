@@ -1255,8 +1255,11 @@ def _cache_ctx():
 def _tts_cache_path_ctx(text, lang, emo, csig, msig):
     import hashlib
     _prm = EMOTION_PARAMS.get(EMOTION_ALIAS.get(emo, emo)) or EMOTION_PARAMS["neutral"]
+    # 有停顿标记的句子换一个 key：旧缓存是"去掉读点、整句 cut0"合成出来的，
+    # 直接复用会还是没停顿；没停顿标记的句子 key 不变（重开程序仍能秒放最近十条）。
+    _pace = "\u0001p" if _has_pause_mark(text) else ""
     _sig = "%s|%s|%s|%s|%s|%s|%s|%s|%s" % (
-        text, lang, emo, csig, msig, _CACHE_VERSION,
+        text + _pace, lang, emo, csig, msig, _CACHE_VERSION,
         _prm.get("temperature"), _prm.get("top_k"), _prm.get("top_p"))
     h = hashlib.md5(_sig.encode("utf-8")).hexdigest()[:20]
     return os.path.join(_TTS_CACHE_DIR, h + ".wav")
@@ -1564,6 +1567,11 @@ def _name_pairs():
         return []
 
 
+def _has_pause_mark(text):
+    """这句里有没有「需要停顿」的标点（省略号 / 保留下来的停顿读点）。"""
+    return bool(text and re.search(r"[…、]", text))
+
+
 def _smooth_ja(text):
     """日语朗读前的「去读点」清理（2026-11-24 用户报「一句词一段词地吐」）。
 
@@ -1573,11 +1581,20 @@ def _smooth_ja(text):
     实测同一句（32 字）：
         原句 cut5  → 12.9 秒，11 段长停顿（共 5.6 秒）
         去读点 cut5 → 6.3 秒，3 段停顿（共 1.2 秒）
-    所以合成前把词间读点去掉；句末「。！？」和「……」留着（那是句间停顿，正常）。
+    所以合成前把**词间读点**去掉；句末「。！？」和「……」留着（那是句间停顿，正常）。
+
+    2026-12-02 补充：结巴 / 重复里的「、」是**真停顿**（「老、老公大人」「だ、だって」），
+    不能一起去 —— 去了就变成"老老公"，用户报「这种句子中间本来应该有停顿，结果完全没有」。
+    这里只保留「读点前后是同一个字」的那种（重复/结巴），其余词间读点照旧去掉。
     """
     if not text:
         return text
-    s = text.replace("、", "").replace("，", "").replace(",", "")
+    # 1) 先给「停顿型读点」打保护标记：前面一个字和后面一个字相同（老、老 / だ、だ）
+    s = re.sub(r"(.)[、，,](?=\1)", lambda m: m.group(1) + "\u0001", text)
+    # 2) 其余词间读点去掉（2026-11-24 的"一顿一顿"就是它们造成的）
+    s = s.replace("、", "").replace("，", "").replace(",", "")
+    # 3) 标记还原成读点，让模型在这里停
+    s = s.replace("\u0001", "、")
     # 连续句子标点收敛（"。。。！"→"。"），别让模型在那里拖长
     s = re.sub(r"[。．!?！？]{2,}", lambda m: m.group(0)[0], s)
     # 日文里的空格会让模型断词，去掉（换行也同样处理）
@@ -1752,10 +1769,13 @@ def _synthesize_inner(text, lang, timeout, emo, port=0):
                 # 短句整句合成：cut5 会把「〜して、〜」从词中间切开，被切断的实词会丢。
                 # 2026-11-24：日语已经在上游去掉词间读点（_smooth_ja），这里只剩句末标点，
                 # 用 cut5 按句子切、再配 0.15 的句间停顿，比原来 0.3 的一顿一顿更连贯。
+                # 2026-12-02：省略号 / 保留下来的结巴读点要切段才会真的停（cut0 会连读）。
                 "text_split_method": (
-                    "cut5" if (lang == "ja" and re.search(r"[。！？]", text))
-                    else ("cut0" if len(text) <= 40 else "cut5")),
-                "fragment_interval": 0.15,
+                    "cut5" if (lang == "ja" and _has_pause_mark(text))
+                    else ("cut5" if (lang == "ja" and re.search(r"[。！？]", text))
+                          else ("cut0" if len(text) <= 40 else "cut5"))),
+                # 句间静音：省略号/结巴停顿给长一点（0.28s），普通句间 0.15 保持连贯
+                "fragment_interval": (0.28 if (lang == "ja" and _has_pause_mark(text)) else 0.15),
                 "batch_size": 1,
                 "speed_factor": prm["speed_factor"],
             })
