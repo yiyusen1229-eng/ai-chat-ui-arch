@@ -318,6 +318,39 @@ def _run(tmp):
     check("不传 from 时显示到 to 为止的全部日志",
           len(api_update.pick_changelogs(docs, "", "2026-11-23.2")) == 3)
 
+    print("[更新提示策略] 打包版没更新就一直提醒；右键忽略才停；源码安装隔几天再提醒")
+    seen = os.path.join(tmp, "update_seen.json")
+    orig_seen_path = api_update._seen_path
+    api_update._seen_path = lambda: seen
+
+    class _H:
+        """只给 _decide_show 用的最小 handler（要 self.path / 不用 _json）"""
+        def __init__(self, path="/api/update"):
+            self.path = path
+
+    try:
+        h = _H()
+        f = api_update.UpdateApi._decide_show
+        check("打包版第一次：弹", f(h, "2999-01-01.0", True) is True)
+        check("打包版第二次启动：还弹（没换新包）", f(h, "2999-01-01.0", True) is True)
+        rec = json.load(io.open(seen, encoding="utf-8"))
+        check("打包版提醒不写 ack", rec.get("ack") is False, rec)
+        # 右键「忽略这个版本」= 前端调 /api/update/ack
+        api_update._write_seen({"version": "2999-01-01.0", "notified_at": int(time.time()),
+                                "ack": True, "acked_at": int(time.time())})
+        check("右键忽略后：打包版不再弹", f(h, "2999-01-01.0", True) is False)
+        check("手动检查更新（force）仍然弹", f(_H("/api/update?force=1"), "2999-01-01.0", True) is True)
+        # 源码安装：同一版本刚提示过 → 不当场再弹（隔 REMIND_DAYS 天）
+        os.remove(seen)
+        check("源码安装第一次：弹", f(h, "2999-01-02.0", False) is True)
+        check("源码安装同一版本马上再查：不弹", f(h, "2999-01-02.0", False) is False)
+        api_update._write_seen({"version": "2999-01-02.0",
+                                "notified_at": int(time.time()) - api_update.REMIND_DAYS * 86400 - 5,
+                                "ack": False})
+        check("源码安装过了 REMIND_DAYS：再弹", f(h, "2999-01-02.0", False) is True)
+    finally:
+        api_update._seen_path = orig_seen_path
+
     print()
     if FAILS:
         print("失败 %d 项：%s" % (len(FAILS), " / ".join(FAILS)))

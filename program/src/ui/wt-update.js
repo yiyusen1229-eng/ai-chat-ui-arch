@@ -3,6 +3,8 @@
  * 两种模式（后端 /api/update 的 `auto` 决定）：
  *   auto=true  源码安装（git clone / 解压的源码包）→ 点一下**自己更新**
  *   auto=false 打包版 exe（代码冻在 exe 里）      → 点一下**打开下载页**，没法原地更新
+ *               （打包版不能自动更新是硬限制；没换新包之前每次启动都会再提醒，
+ *                想安静就右键这条提示「忽略这个版本」）
  *
  * 提醒策略在后端（api_update.py）：`webview.start(private_mode=True)` 每次启动都是
  * 全新的 WebView2 数据目录，localStorage 存不住 —— 「看过没有」记在数据根的
@@ -11,7 +13,8 @@
  *
  * 流程：
  *   1. GET /api/update  → 有新版且该提示 → 往 #menuBar 插一条 chip
- *   2. 点 chip → auto：POST /api/update/apply；否则打开 url 并发 POST /api/update/ack
+ *   2. 点 chip → auto：POST /api/update/apply；否则打开 url（**不写 ack**，
+ *      下次启动还会提醒）；右键 chip = 忽略这个版本（写 ack，不再提醒）
  *   3. 轮询 GET /api/update/status，chip 上显示「正在更新 42% · 覆盖代码与文档」
  *   4. 成功：「已更新到 x.y · 关掉重开生效」；失败：退回「点此打开下载页」
  *
@@ -49,6 +52,21 @@
       if (!state.url) return;
       openPage();
     });
+    /* 右键 = 忽略这个版本（唯一会写 ack 的地方；点开下载页本身不写，
+       不然「点了但没下载」下次启动就不再提醒了） */
+    el.addEventListener("contextmenu", function (e) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (state.updating || state.done || !state.latest) return;
+      ack();
+      state.shouldShow = false;
+      el.classList.add("done");
+      el.title = "已忽略 " + state.latest + " 的更新提示";
+      setText("已忽略 " + state.latest + " 的更新提示");
+      setTimeout(function () {
+        if (!state.updating && !state.done && el.parentNode) el.style.display = "none";
+      }, 3000);
+    });
     var firstBtn = bar.querySelector(".mbWinBtn");
     if (firstBtn) bar.insertBefore(el, firstBtn); else bar.appendChild(el);
     return el;
@@ -81,17 +99,17 @@
     if (el) {
       el.classList.remove("done");
       el.title = state.auto ? "发现新版本，点击直接更新"
-                            : "打包版没法原地更新：下载新压缩包，解压后替换整个文件夹";
+                            : "打包版没法原地更新：点此打开下载页（下次启动还会提醒）；右键忽略这个版本";
     }
     setText(label(info));
   }
 
-  /* 打开下载页：用 fetch 而不是 location.href —— 后者会把整个界面导航到一个 JSON 页面上 */
+  /* 打开下载页：用 fetch 而不是 location.href —— 后者会把整个界面导航到一个 JSON 页面上。
+     这里**故意不写 ack**：没真换上新的 exe 之前，下次启动还要继续提醒。 */
   function openPage() {
     var el = ensureChip();
-    if (el) { el.classList.add("done"); el.title = "已在浏览器打开下载页"; }
-    setText("已打开下载页 · 解压后替换整个文件夹（存档在 characters/ 里不受影响）");
-    ack();
+    if (el) { el.classList.add("done"); el.title = "已打开下载页（下次启动仍会提醒；右键可忽略这个版本）"; }
+    setText("已打开下载页 · 解压后替换整个文件夹（下次启动还会提醒）");
     fetch("/api/open_url?url=" + encodeURIComponent(state.url), { cache: "no-store" })
       .catch(function () {});
   }

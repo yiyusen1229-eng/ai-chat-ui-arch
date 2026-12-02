@@ -5,14 +5,18 @@
 - GET  /api/update?force=1 「检查更新」菜单用：绕过「提示过就不再提示」的策略
 - POST /api/update/apply   一键更新：git 仓库走 fetch+reset，zip 安装走整份快照下载
                            打包版（exe）直接拒绝——代码冻在 exe 里，只能整包替换
-- POST /api/update/ack     用户点过提示（打开了下载页）：这个版本别再提醒
+- POST /api/update/ack     右键「忽略这个版本」：这个版本别再提醒
 - GET  /api/update/status  一键更新的进度（前端轮询）
 - GET  /api/open_url?url=  用系统浏览器打开链接（只允许 http/https）
 
-提醒策略（2026-11-22 加）：`main.py` 的 `webview.start(private_mode=True)` 每次启动
-都是全新的 WebView2 数据目录，localStorage 存不住 —— 所以「看过没有」只能记后端。
-同一个版本：点过（ack）就再也不提；只看到没点 → 每 REMIND_DAYS 天再提一次。
-以前没有这层记忆，加上打包版更新根本不生效，就变成「每次重开都弹同一条」。
+提醒策略（2026-11-22 加，2026-12-02 改）：`main.py` 的 `webview.start(private_mode=True)`
+每次启动都是全新的 WebView2 数据目录，localStorage 存不住 —— 所以「看过没有」只能记后端
+（数据根的 `update_seen.json`）。
+
+- **打包版（exe，代码冻在 exe 里、不能自动更新）**：没换新包就一直提醒——每次启动都弹，
+  只有右键「忽略这个版本」（ack）才停。2026-12-02 用户反馈：点了「打开下载页」却没下载，
+  第二次打开就不提示了（提示被 ack 吃掉），所以打包版的「打开下载页」不再写 ack。
+- **源码安装（能一键更新）**：同一版本看过后隔 REMIND_DAYS 天再提醒，避免每次开都烦。
 """
 
 import io
@@ -167,17 +171,21 @@ class UpdateApi:
                                or d.get("url") or _ver.PATCH_URL)
                 info["notes"] = str(d.get("notes") or "")[:200]
                 if info["newer"]:
-                    info["should_show"] = self._decide_show(latest)
+                    info["should_show"] = self._decide_show(latest, info["portable"])
         except Exception as e:
             info["ok"] = False
             info["error"] = "%s: %s" % (type(e).__name__, e)
         return self._json(info)
 
-    def _decide_show(self, latest):
+    def _decide_show(self, latest, portable=False):
         """这条提示该不该弹（并把「已经提示过」记下来）。
 
-        新版本第一次出现 → 弹；同一版本点过 ack → 不弹；
-        同一版本只看到没点 → 隔 REMIND_DAYS 天再弹一次。
+        新版本第一次出现 → 弹；同一版本点过 ack（右键「忽略这个版本」）→ 不弹；
+        同一版本只看到没点：
+          · 源码安装（能一键更新）→ 隔 REMIND_DAYS 天再弹一次，别每次开都烦；
+          · **打包版（exe，不能自动更新）→ 每次启动都弹**，直到真的换了新包或者右键忽略。
+            （2026-12-02 用户反馈：点了「打开下载页」但没下载，第二次打开就不提示了，
+            等于提醒被吃掉——所以打包版的「打开下载页」不再算 ack。）
         `?force=1`（菜单「检查更新」）绕过策略，永远弹。
         """
         force = "force=1" in (self.path or "")
@@ -189,7 +197,10 @@ class UpdateApi:
         except Exception:
             last = 0
         now = int(time.time())
-        due = (not same) or (now - last >= REMIND_DAYS * 86400)
+        if portable:
+            due = True                      # 打包版：没更新就一直提醒
+        else:
+            due = (not same) or (now - last >= REMIND_DAYS * 86400)
         show = force or (due and not acked)
         if show:
             rec = {"version": latest, "notified_at": now, "ack": False}
