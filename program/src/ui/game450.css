@@ -118,23 +118,27 @@ html, body {
 /* 悬停金字图是绝对定位的，要跟着一起居中（否则贴到框左边） */
 #specialMenu button .on { left:50%; transform:translateX(-50%); }
 
-/* 电子小说 / Voice Drama 两页（点子菜单里的按钮原地换上来；没有看到这两页就不渲染） */
+/* 电子小说 / Voice Drama 两页（点子菜单里的按钮原地换上来；没有看到这两页就不渲染）
+   位置：列表从主界面 logo 下面开始排（logo 底 ≈255.5，这里 258），不许压到 logo；
+   「返回」不放在列表流里，固定在主菜单「结束游戏」那一格（见下面 158 行附近）。 */
 #novelMenu, #vdMenu { position:absolute; z-index:5; }
-#novelMenu { display:none; left:26px; top:30px; width:748px; }
-#novelMenu .cols { display:grid; grid-template-columns:1fr 1fr; column-gap:16px; }
-#novelMenu .col { display:flex; flex-direction:column; align-items:center; gap:9px; }
-#novelMenu .wide { display:flex; justify-content:center; margin-top:9px; }
-#novelMenu .wide.foot { margin-top:16px; }
-#vdMenu { display:none; left:0; right:0; top:34px; flex-direction:column; align-items:center; gap:9px; }
-#vdMenu button { margin-top:0; }
+#novelMenu { display:none; left:26px; top:258px; width:748px; }
+#novelMenu .cols { display:grid; grid-template-columns:1fr 1fr; column-gap:24px; }
+#novelMenu .col { display:flex; flex-direction:column; align-items:center; gap:2px; }
+#vdMenu { display:none; left:0; right:0; top:258px; flex-direction:column; align-items:center; }
+#vdMenu .cols2 { display:grid; grid-template-columns:1fr 1fr; column-gap:24px; width:748px; }
+#vdMenu .col { display:flex; flex-direction:column; align-items:center; gap:1.3px; }
+#vdMenu .wide { display:flex; justify-content:center; margin-top:1.3px; }
 
-/* 列表条目：字图高度和主菜单一致，底框按字宽往两边各撑 28px（长标题的框跟着变宽） */
+/* 列表条目：电子小说页 9 部排 5 行，字图 16px 才塞得进 logo 和「返回」之间；
+   Voice Drama 页 4 行，保持和主菜单一样的 21.5px。底框按字宽往两边各撑 28px。 */
 #novelMenu button, #vdMenu button {
   position:relative; display:inline-flex; align-items:center; justify-content:center;
   background:none; border:none; outline:none; cursor:pointer; padding:0; line-height:0;
   transition:transform .18s;
 }
-#novelMenu button img, #vdMenu button img { display:block; height:21.5px; width:auto; }
+#novelMenu button img { display:block; height:16px; width:auto; }
+#vdMenu button img { display:block; height:21.5px; width:auto; }
 #novelMenu button .on, #vdMenu button .on {
   display:none; position:absolute; left:50%; top:50%; transform:translate(-50%,-50%);
 }
@@ -153,6 +157,29 @@ html, body {
 }
 #novelMenu button:hover::before, #vdMenu button:hover::before {
   background-image:url("assets/ui/menu_strip_on.png");
+}
+
+/* 三个「返回」（特殊模式子菜单 / 电子小说 / Voice Drama）：位置和主菜单「结束游戏」
+   完全同一格 —— 同一行（top 349.3）、同一 x（底框 200px 居中在 405.2），
+   底框也和主菜单一样 200px，视觉上就是主菜单那条线的最后一格。 */
+#specialMenu button[data-act="sback"],
+#novelMenu button[data-act="nback"],
+#vdMenu button[data-act="vdback"] {
+  position:absolute;
+  width:200px; height:21.5px; margin:0;
+  display:flex; align-items:center; justify-content:center;
+}
+/* 各自相对自己的 nav：目标屏幕坐标 x=305.2（框左）、y=349.3（框顶） */
+#specialMenu button[data-act="sback"] { left:-62px; top:127px; }
+#novelMenu button[data-act="nback"] { left:279.2px; top:91.3px; }
+#vdMenu button[data-act="vdback"] { left:305.2px; top:91.3px; }
+/* 电子小说页条目是 16px，返回不能跟着缩，保持 21.5 */
+#novelMenu button[data-act="nback"] img { height:21.5px; }
+/* novel / vd 的返回底框改成和主菜单一样长（原来只有字宽 +28） */
+#novelMenu button[data-act="nback"]::before,
+#vdMenu button[data-act="vdback"]::before {
+  left:50%; right:auto; width:200px;
+  transform:translate(-50%,-50%);
 }
 
 /* Title Menu：游戏原版 T0201 第一格（288x40） */
