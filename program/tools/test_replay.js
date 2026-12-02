@@ -276,8 +276,11 @@ const sleep = function (ms) { return new Promise(function (r) { setTimeout(r, ms
   R.config.prefetch = false;
   check("纯动作玩家行能开始", R.start(0) === true);
   await sleep(150);
-  check("纯动作消息直接显示（不包「」）",
-        calls.some(function (c) { return c[0] === "showReply" && c[1] === "（我推开门）"; }), calls);
+  check("纯动作消息显示在对话框（去括号、不包「」）",
+        calls.some(function (c) { return c[0] === "showReply" && c[1] === "我推开门"; }), calls);
+  check("纯动作消息不进左上角动作文本区",
+        calls.every(function (c) { return !(c[0] === "setPendingAction" && c[1] === "我推开门"); }) &&
+        calls.some(function (c) { return c[0] === "setPendingAction" && c[1] === ""; }), calls);
   check("纯动作消息不显示名字牌",
         els.namePlate.style.visibility === "hidden" && els.namePlate.textContent === "");
   R.stop();

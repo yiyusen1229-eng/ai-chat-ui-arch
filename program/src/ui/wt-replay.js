@@ -173,8 +173,8 @@
     return out;
   }
 
-  /* 整条消息只有（动作描写）时（如「（我推开门）」）：当旁白式动作句直接显示，
-     不包「」、也不显示名字牌。 */
+  /* 整条消息只有（动作描写）时（如「（我推开门）」）：当旁白式动作句**只显示在对话框**，
+     去掉括号、不包「」、不显示名字牌，也不写进左上角动作区（用户 2026-12-02 要求）。 */
   function playerOnlyAction(text) {
     var s = String(text || "").trim();
     if (!/[（(【\[]/.test(s)) return false;
@@ -183,22 +183,31 @@
     return rest === "";
   }
 
+  /* 纯动作消息显示用：去掉成对括号，只留里面的动作文字 */
+  function stripActionParens(text) {
+    var s = String(text || "").replace(/[（(【\[]([^）)】\]]*)[）)】\]]/g, "$1");
+    return s.replace(/\s+/g, " ").trim();
+  }
+
   function showPlayerLine(m, instant) {
     var text = String(m.content || "").trim();
     try {
-      /* 玩家的（动作描写）也放到左上角动作文本区；显示时不带括号。
+      var onlyAct = playerOnlyAction(text);
+      /* 玩家的（动作描写）放到左上角动作文本区；显示时不带括号。
+         纯动作消息例外：它只显示在对话框，动作区清空（不然同一句会出现两遍）。
          写演出量归 wt-chat（别在别处写 window.__xxx，会多出同名全局告警） */
-      var acts = playerActions(text);
+      var acts = onlyAct ? [] : playerActions(text);
       try {
         if (WA2.chat && WA2.chat.setPendingAction) WA2.chat.setPendingAction(acts.join("　"), "");
       } catch (e) {}
       try { if (window.renderThinking) window.renderThinking({ noParen: true }); } catch (e) {}
-      /* 纯动作消息：直接当旁白显示在对话框里，不显示「你」这个名字 */
-      if (playerOnlyAction(text)) {
+      /* 纯动作消息：去括号后当旁白显示在对话框里，不显示「你」这个名字 */
+      if (onlyAct) {
         var plate0 = $("namePlate");
         if (plate0) { plate0.textContent = ""; plate0.style.visibility = "hidden"; }
-        if (window.showReply) window.showReply(text);
-        else if ($("msgText")) $("msgText").textContent = text;
+        var plain = stripActionParens(text);
+        if (window.showReply) window.showReply(plain);
+        else if ($("msgText")) $("msgText").textContent = plain;
         if (instant) {
           var stop0 = (WA2.text && WA2.text.stopReveal) || window.stopReveal;
           if (stop0) stop0();
