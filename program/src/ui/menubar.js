@@ -498,31 +498,18 @@
       { label: "关于本程序" }
     ]));
 
-    // 版本号：从后端拿本机 version.VERSION（更新后重开即新版本），别再写死
+    // 版本号：显示在**左下角**（#__BUILDSTAMP 原本的位置），
+    // 从后端拿本机 version.VERSION（更新后重开即新版本），别再写死。
     var stampSrc = document.getElementById("__BUILDSTAMP");
-    var mbBuild = null;
-    if (stampSrc) {
-      var st = (stampSrc.textContent || "").trim();
-      if (st) {
-        mbBuild = el("div", "mbBuild", st);
-        mbBuild.title = st;
-        bar.appendChild(mbBuild);
-      }
-    }
     fetch("/api/version", { cache: "no-store" })
       .then(function (r) { return r.json(); })
       .then(function (d) {
         var v = (d && d.version) || "";
-        if (!v) return;
+        if (!v || !stampSrc) return;
         var txt = "v" + v;
-        if (stampSrc) stampSrc.textContent = txt;
-        if (!mbBuild) {
-          mbBuild = el("div", "mbBuild", txt);
-          bar.appendChild(mbBuild);
-        } else {
-          mbBuild.textContent = txt;
-        }
-        mbBuild.title = "程序版本 " + v;
+        stampSrc.textContent = txt;
+        stampSrc.title = "程序版本 " + v;
+        stampSrc.style.display = "block";     /* 页面里默认 display:none，拿到版本再显示 */
       })
       .catch(function () {});
 
