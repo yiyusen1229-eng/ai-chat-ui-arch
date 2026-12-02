@@ -1,6 +1,6 @@
 {
-  "version": "2026-11-23.2",
+  "version": "2026-12-02.1",
   "url": "https://github.com/yiyusen1229-eng/ai-chat-ui-arch/tree/master/other/docs/patches",
   "portable_url": "",
-  "notes": "聊天模型其实一直没用你配的通道：前端 active-model 从没人写、角色配置没接到聊天上、辅助调用直接读全局 config.json —— 现在统一路由「请求 > 角色配置 > 全局」，记忆书/关系阶段/选项/翻译也跟随；另补上 OpenCode 网关的 UA+会话头"
+  "notes": "存档内剧情重演、回想字模懒烘焙、语音缓存/停顿修复、对话框与回想中日双语切换、版本号与更新日志弹窗；另含回想检索、选择分支 403、打包脱敏修复"
 }
