@@ -106,7 +106,7 @@ UI_LEVELS = {
     "wt-mood.js": ("二级 · 前端/情绪", "情绪判断与 BGM 情绪（WA2.mood）"),
     "wt-gdi.js": ("二级 · 前端/渲染", "字模渲染兜底（WA2.gdi）"),
     "wt-lang.js": ("二级 · 前端/语言", "对话框/回想的中日文本显示切换（WA2.lang）"),
-    "wt-nav.js": ("二级 · 前端/导航", "标题/退出/思考条（WA2.nav）"),
+    "wt-nav.js": ("二级 · 前端/导航", "标题/特别模式子菜单/退出/思考条（WA2.nav）"),
     "opt-widgets.js": ("二级 · 前端/设置控件", "设置页页签内容（WA2.optWidgets）"),
     "opt-model.js": ("二级 · 前端/设置模型", "模型/连接配置（WA2.optModel）"),
     "sp-sliders.js": ("二级 · 前端/特别参数", "滑条与配置读写（WA2.spSliders）"),

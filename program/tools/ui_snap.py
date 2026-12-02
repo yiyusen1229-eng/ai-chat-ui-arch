@@ -143,11 +143,15 @@ STEPS = [
 })()
 """, 1400),
 
-    # 特别模式界面（2026-12-02 起只剩外壳，内容已移到 OPTION 3）
+    # 特别模式子菜单（标题页把主菜单换成的三个按钮；__openSpecial 做的就是这件事）
     ("special", """
 (function(){
   window.__snapPrep();
   try { window.__closeScreens && window.__closeScreens(); } catch (e) {}
+  try {
+    var i = document.getElementById("introScreen"); if (i) i.classList.remove("active");
+    var t = document.getElementById("titleScreen"); if (t) t.classList.add("active");
+  } catch (e) {}
   if (window.__openSpecial) window.__openSpecial();
   return true;
 })()

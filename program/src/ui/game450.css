@@ -61,29 +61,36 @@ html, body {
   filter:drop-shadow(0 0 5.4px rgba(90,175,240,.45));
 }
 
-#mainMenu {
+/* 标题菜单：主菜单 #mainMenu 和特别模式子菜单 #specialMenu 共用同一套按钮 */
+#mainMenu, #specialMenu {
   position:absolute; left:45.9%; top:49.4%;
   display:flex; flex-direction:column; align-items:flex-start;
   gap:1.3px; z-index:5;
 }
+/* 子菜单默认不显示：wt-nav.js 点「特别模式」时把主菜单换成它，点「返回」再换回来 */
+#specialMenu { display:none; }
 
-#mainMenu button {
+#mainMenu button, #specialMenu button {
   position:relative;
   background:none; border:none; outline:none; cursor:pointer;
   padding:0; line-height:0;
   transition:transform .18s;
 }
-#mainMenu button img { display:block; width:75.2px; height:auto; }
-#mainMenu button .on { display:none; position:absolute; left:0; top:0; }
-#mainMenu button:hover .off { visibility:hidden; }
-#mainMenu button:hover .on { display:block; }
-#mainMenu button:hover { transform:translateX(1.8px); }
+/* 文字图按高度显示（105x30 的图 = 舞台 21.5px 高，和原来 width:75.2px 的显示尺寸一致）；
+   Voice Drama 这种长标签不会被拉扁 */
+#mainMenu button img, #specialMenu button img { display:block; height:21.5px; width:auto; }
+#mainMenu button .on, #specialMenu button .on { display:none; position:absolute; left:0; top:0; }
+#mainMenu button:hover .off, #specialMenu button:hover .off { visibility:hidden; }
+#mainMenu button:hover .on, #specialMenu button:hover .on { display:block; }
+#mainMenu button:hover, #specialMenu button:hover { transform:translateX(1.8px); }
 
-/* 按钮底框：游戏原版 T0101（暗态常显，悬停变亮） */
-#mainMenu button::before {
+/* 按钮底框：游戏原版 T0101（暗态常显，悬停变亮）。
+   横向居中对齐按钮本身（文字图宽度不一样：电子小说 104、Voice Drama 181、返回 52），
+   所以用 left:50% + 回拉一半，别写死 left:-62px —— 那样长标签的底框会偏到右边去 */
+#mainMenu button::before, #specialMenu button::before {
   content:"";
-  position:absolute; left:-62px; top:50%;
-  transform:translateY(-50%);
+  position:absolute; left:50%; top:50%;
+  transform:translate(-50%,-50%);
   width:200px; height:17.5px;
   background-image:url("assets/ui/menu_strip_off.png");
   background-size:100% 100%;
@@ -92,11 +99,11 @@ html, body {
   z-index:-1;
   transition:none;
 }
-#mainMenu button:hover::before {
+#mainMenu button:hover::before, #specialMenu button:hover::before {
   background-image:url("assets/ui/menu_strip_on.png");
 }
 
-#mainMenu button.last { margin-top:35.4px; }
+#mainMenu button.last, #specialMenu button.last { margin-top:35.4px; }
 
 /* Title Menu：游戏原版 T0201 第一格（288x40） */
 #titleMenuLabel {

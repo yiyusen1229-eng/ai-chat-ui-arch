@@ -28,7 +28,8 @@
   /* ---------- 浮层界面统一开关 ----------
      所有 .uiScreen（存读档 / 回想 / 设置 / 记忆书）都走这一套，
      各自模块里不要再直接 classList.add("show") —— 否则关不干净、层级互相盖住。
-     特别模式的内容不是独立的 .uiScreen 了，它挂在设置页 OPTION 3 里（special.js）。 */
+     特别模式没有独立界面：它只是标题页把主菜单换成子菜单（wt-nav.js），
+     配置内容在设置页 OPTION 3（special.js）。 */
   function allScreens() {
     return Array.prototype.slice.call(document.querySelectorAll(".uiScreen"));
   }

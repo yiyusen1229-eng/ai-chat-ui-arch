@@ -13,9 +13,9 @@
  *   · 前端按类型给 accept 提示，真正的类型校验在后端 special_files.py
  *   · 选好的文件上传后落到 char/<kind>/ 下，成功后闪一下「已保存」
  *
- * 2026-12-02：内容区搬进「系统设置 → OPTION 3」（index.html 的 #optContent3，
- * 内容容器 id 是 #spContent）；独立的特别模式界面 #specialScreen 保留但已清空，
- * 标题菜单的「特别模式」按钮打开的仍是那个空界面。
+ * 2026-12-02：内容搬进「系统设置 → OPTION 3」（index.html 的 #optContent3，
+ * 内容容器 id 是 #spContent）；特别模式不再有独立界面 —— 标题菜单点「特别模式」
+ * 只是把主菜单原地换成三个按钮（电子小说 / Voice Drama / 返回，逻辑在 wt-nav.js）。
  */
 (function () {
   var $ = function (id) { return document.getElementById(id); };
@@ -213,15 +213,8 @@
   window.__spEnter = spEnter;
   window.__spLeave = spLeave;
 
-  /* 标题菜单「特别模式」/ #special 调试入口：打开清空后的特别模式界面。
-     配置内容现在在设置页 OPTION 3（见 __spEnter / __spLeave），不从这里进。 */
-  window.__openSpecial = function () {
-    var s = window.__showUIScreen
-      ? window.__showUIScreen("specialScreen")
-      : document.getElementById("specialScreen");
-    if (s && !s.classList.contains("show")) s.classList.add("show");
-    return false;
-  };
+  /* 注意：__openSpecial 不在这里定义 —— 标题菜单的「特别模式」现在是
+     wt-nav.js 里的子菜单切换，配置内容从「设置 → OPTION 3」进（见 __spEnter）。 */
 
   /* sp-* 模块（sliders/char/panels）是本文件拆出去的，它们要用这里的函数和状态 */
   window.__spExported = true;

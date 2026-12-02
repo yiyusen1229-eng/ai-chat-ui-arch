@@ -26,7 +26,7 @@ ENV = os.path.join(ROOT, "build_env")
 ITEMS = [
     # ---- 界面素材（res/assets，开发时由 WA2_ASSETS_DIR 指过来）----
     ("res/assets/ui", "dir", True, "界面图集：对话框、按钮、页签、存档界面件"),
-    ("res/assets/menu", "dir", True, "主菜单五项的两态图"),
+    ("res/assets/menu", "dir", True, "主菜单 / 特别模式子菜单按钮的两态文字图"),
     ("res/assets/tb", "dir", True, "工具栏按钮"),
     ("res/assets/tb2", "dir", True, "工具栏按钮（第二套）"),
     ("res/assets/sprites", "dir", False, "立绘兜底目录（自带素材；现在立绘在角色的 portrait/ 里）"),

@@ -48,7 +48,8 @@
             return;
           }
           if (act === "config") { if (window.__openOptions) window.__openOptions(); return; }
-          if (act === "special") { if (window.__openSpecial) window.__openSpecial(); return; }
+          /* 特别模式：不打开新界面，把主菜单原地换成三个按钮（电子小说 / Voice Drama / 返回） */
+          if (act === "special") { setSpecialMenu(true); return; }
 
       /* 进游戏前关掉所有浮层（统一走 screens.js，别在这里各自 remove("show")） */
     if (window.__closeScreens) window.__closeScreens();
@@ -95,6 +96,39 @@
     if (e.target.closest("button")) playSE("hover");
   });
 
+  /* ---------- 特别模式子菜单 ----------
+     点「特别模式」→ 主菜单原地换成 #specialMenu（三个按钮，和主菜单同一套
+     底框 / 悬停换个金色字 / 点击音效）；「返回」换回主菜单。
+     电子小说 / Voice Drama 先空着：点了只有点击音，不做别的。 */
+  function setSpecialMenu(on) {
+    var m = $("mainMenu"), s = $("specialMenu");
+    if (!m || !s) return;
+    m.style.display = on ? "none" : "flex";
+    s.style.display = on ? "flex" : "none";
+    s.setAttribute("aria-hidden", on ? "false" : "true");
+  }
+  function specialMenuOpen() {
+    var s = $("specialMenu");
+    return !!s && s.style.display === "flex";
+  }
+  /* 给 #special 调试路由和 ui_snap 用：打开 = 换成子菜单 */
+  window.__openSpecial = function () { setSpecialMenu(true); return false; };
+  window.__closeSpecial = function () { setSpecialMenu(false); };
+
+  var spMenu = $("specialMenu");
+  if (spMenu) {
+    spMenu.addEventListener("click", function (e) {
+      var btn = e.target.closest("button");
+      if (!btn) return;
+      playSE("click");
+      /* 返回 = 回到主菜单；novel / vdrama 先空着（以后接电子小说 / Voice Drama） */
+      if (btn.dataset.act === "sback") setSpecialMenu(false);
+    });
+    spMenu.addEventListener("mouseover", function (e) {
+      if (e.target.closest("button")) playSE("hover");
+    });
+  }
+
   (function () {
     const b = $("cfgBtn");
     if (b) b.addEventListener("click", () => {
@@ -110,6 +144,7 @@
   /* 回标题：菜单「返回标题」和 ESC 共用 */
   function backToTitle() {
     playSE("cancel");
+    setSpecialMenu(false);        /* 回标题一律回主菜单，不留在特别模式子菜单 */
     showScreen("titleScreen");
     toggleBacklog(false);
     /* 选择分支整层由它自己收（含状态机与按钮等待态），别只摘 show */
@@ -121,9 +156,10 @@
 
   ($("backBtn")||{addEventListener:function(){}}).addEventListener("click", backToTitle);
 
-  /* ESC：对话界面直接回标题（回想 / 浮层先各自关掉，不抢） */
+  /* ESC：特别模式子菜单 → 先回主菜单；对话界面直接回标题（回想 / 浮层先各自关掉，不抢） */
   document.addEventListener("keydown", (e) => {
     if (e.key !== "Escape") return;
+    if (specialMenuOpen()) { setSpecialMenu(false); return; }
     if (backlogOpen) return;
     /* 选择分支开着：这一下归它自己关（它的 keydown 已经拦了，这里是兜底） */
     if (window.WA2 && WA2.choices && WA2.choices.isOpen && WA2.choices.isOpen()) return;
