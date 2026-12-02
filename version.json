@@ -1,6 +1,6 @@
 {
-  "version": "2026-12-02.1",
+  "version": "2026-12-02.2",
   "url": "https://github.com/yiyusen1229-eng/ai-chat-ui-arch/tree/master/other/docs/patches",
   "portable_url": "",
-  "notes": "存档内剧情重演、回想字模懒烘焙、语音缓存/停顿修复、对话框与回想中日双语切换、版本号与更新日志弹窗；另含回想检索、选择分支 403、打包脱敏修复"
+  "notes": "特别模式改版（原地子菜单；电子小说 / Voice Drama 两页照原版截图排）、选择分支固定字模；更新能力重做：打包版一键更新、exe 也能打补丁（/api/patch/apply）、更新后界面文件一起更新"
 }
