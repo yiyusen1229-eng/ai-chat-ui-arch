@@ -255,7 +255,9 @@
     legacy();
   }
 
-  /* opt.noParen：动作区直接显示正文、不套（）——剧情重演里玩家消息的（动作）用这个 */
+  /* 动作文本区：模型给的 act 可能自带（）/「」，显示时统一剥掉，**不再补括号**。
+     以前普通动作会包一层（）；用户 2026-12-02 要求“游玩过程中动作区不要带括号”，
+     所以现在无论谁调用都按正文显示（重演里的玩家动作也走同一条路）。 */
   function renderThinking(opt) {
     const box = $("thinkBox");
     const btn = $("thinkBtn");
@@ -270,10 +272,8 @@
     const t = (window.__lastThinking || "").trim();
     const body = act || t;
     if (on && body) {
-      /* 模型有时自己带了（）/「」，先剥掉；普通动作统一包一层（），
-         重演里玩家的（动作）不包（noParen），按原文显示。 */
-      var clean = body.replace(/^[（(【\[]+/, "").replace(/[）)】\]]+$/, "").trim();
-      if (!(opt && opt.noParen)) clean = "（" + clean + "）";
+      /* 去掉模型自带的（）/「」等外壳，只显示正文（不再补括号） */
+      var clean = body.replace(/^[（(【\[「『]+/, "").replace(/[）)】\]」』]+$/, "").trim();
       box.textContent = clean;
       /* 字号固定成和对话框一致（15.5px），不按长度缩、也不裁行数：
          字多就往下多占几行（样式见 game450.css 的 #thinkBox）。 */
