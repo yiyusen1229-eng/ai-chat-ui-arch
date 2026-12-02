@@ -470,6 +470,13 @@
     return true;
   }
 
+  /* 剧情重演：玩家消息里的（动作）要显示到动作文本区 —— 写演出量也归本模块 */
+  function setPendingAction(act, thinking) {
+    window.__lastAction = act || "";
+    window.__lastThinking = thinking || "";
+    return true;
+  }
+
   /* 自动续说：只请求、不渲染（预生成用） */
   /* 场面标记（当前是不是特殊场面）：读档 / 新游戏 / 每句回复都从这里改 */
   function setSceneFlag(isSpecial) {
@@ -530,6 +537,7 @@
               /* 剧情重演专用：把一条「像后端回复」的数据照常演出来（不写历史/不存档） */
               renderLine: function (d, opt) { return applyServerReply(d, opt); },
               restorePendingState: restorePendingState,
+              setPendingAction: setPendingAction,
               isBusy: function () { return !!typing; } };
   WA2.register("chat", WA2.chat);
   window.send = send;

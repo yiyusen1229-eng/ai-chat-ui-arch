@@ -238,7 +238,8 @@
     img.src = url;
   }
 
-  function renderThinking() {
+  /* opt.noParen：动作区直接显示正文、不套（）——剧情重演里玩家消息的（动作）用这个 */
+  function renderThinking(opt) {
     const box = $("thinkBox");
     const btn = $("thinkBtn");
     const on = thinkOn();
@@ -252,9 +253,11 @@
     const t = (window.__lastThinking || "").trim();
     const body = act || t;
     if (on && body) {
-      // 模型有时自己带了（）/「」，先剥掉再统一包一层
+      /* 模型有时自己带了（）/「」，先剥掉；普通动作统一包一层（），
+         重演里玩家的（动作）不包（noParen），按原文显示。 */
       var clean = body.replace(/^[（(【\[]+/, "").replace(/[）)】\]]+$/, "").trim();
-      box.textContent = "（" + clean + "）";
+      if (!(opt && opt.noParen)) clean = "（" + clean + "）";
+      box.textContent = clean;
       /* 字号固定成和对话框一致（15.5px），不按长度缩、也不裁行数：
          字多就往下多占几行（样式见 game450.css 的 #thinkBox）。 */
       box.style.fontSize = "";

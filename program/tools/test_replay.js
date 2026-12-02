@@ -73,7 +73,13 @@ const sandbox = {
       chat: {
         isBusy: function () { return false; },
         renderLine: function (d, o) { calls.push(["renderLine", d, o]); return Promise.resolve(true); },
-        restorePendingState: function (s) { calls.push(["restorePendingState", s]); return true; }
+        restorePendingState: function (s) { calls.push(["restorePendingState", s]); return true; },
+        setPendingAction: function (a, t) {
+          calls.push(["setPendingAction", a, t]);
+          sandbox.window.__lastAction = a;
+          sandbox.window.__lastThinking = t;
+          return true;
+        }
       }
     },
     emoOf: function () { return "calm"; },
@@ -81,6 +87,7 @@ const sandbox = {
     toggleBacklog: function () {},
     showReply: function (t) { calls.push(["showReply", t]); },
     gdiRenderName: function (name, el) { calls.push(["gdiRenderName", name]); if (el) el.textContent = name; },
+    renderThinking: function (opt) { calls.push(["renderThinking", opt]); },
     stopReveal: function () { calls.push(["stopReveal"]); },
     setBg: function (n) { calls.push(["setBg", n]); },
     setBgm: function (n) { calls.push(["setBgm", n]); },
@@ -119,7 +126,7 @@ hist.push(
   { role: "assistant", content: "学校？いま？", zh: "学校？现在？", emo: "calm",
     speaker: "和纱", cid: "kazusa", ja: "学校？いま？", bg: "bg_school", outfit: "校服",
     bgm: "school", hs: 0, act: "（她放下手里的书）" },
-  { role: "user", content: "嗯" },
+  { role: "user", content: "（我点头）嗯" },
   { role: "assistant", content: "…", zh: "（她沉默了一会儿）", emo: "calm", narr: true,
     bg: "bg_school", outfit: "校服", bgm: "school", hs: 0 },
   { role: "assistant", content: "ごめん", zh: "对不起", emo: "哭腔", speaker: "和纱",
@@ -170,10 +177,15 @@ const sleep = function (ms) { return new Promise(function (r) { setTimeout(r, ms
   calls.length = 0;
   R.advance();
   check("玩家行也用「」包起来（和角色台词同一格式）",
-        calls.some(function (c) { return c[0] === "showReply" && c[1] === "「嗯」"; }), calls);
+        calls.some(function (c) { return c[0] === "showReply" && c[1] === "「（我点头）嗯」"; }), calls);
   check("玩家行不再写「你：」前缀",
         !calls.some(function (c) { return c[0] === "showReply" && String(c[1] || "").indexOf("你：") >= 0; }), calls);
   check("名字牌在左上角写「你」", els.namePlate.textContent === "你", els.namePlate.textContent);
+  check("玩家消息里的（动作）放到动作文本区（去括号）",
+        sandbox.window.__lastAction === "我点头", sandbox.window.__lastAction);
+  check("动作区按「不加括号」渲染", calls.some(function (c) {
+    return c[0] === "renderThinking" && c[1] && c[1].noParen === true;
+  }), calls);
   check("玩家行不调 renderLine", !calls.some(function (c) { return c[0] === "renderLine"; }));
   check("索引推进到 2", R.index() === 2);
 

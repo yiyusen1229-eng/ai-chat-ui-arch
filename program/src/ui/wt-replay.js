@@ -127,6 +127,8 @@
        写归 wt-chat（这些 window.__xxx 的归属在那边），这里只传快照。 */
     try {
       if (WA2.chat && WA2.chat.restorePendingState) WA2.chat.restorePendingState(s);
+      /* 动作区按还原后的 __lastAction/__lastThinking 重画一次（不然还停在回放的最后一幕） */
+      if (window.renderThinking) window.renderThinking();
     } catch (e) {}
   }
 
@@ -158,9 +160,29 @@
     } catch (e) {}
   }
 
+  /* 玩家消息里用（）/() 包起来的动作句子：重演时显示到动作文本区，显示时去掉括号 */
+  function playerActions(text) {
+    var out = [];
+    var s = String(text || "");
+    var re = /[（(]([^）)]*)[）)]/g;
+    var m;
+    while ((m = re.exec(s))) {
+      var inner = String(m[1] || "").trim();
+      if (inner) out.push(inner);
+    }
+    return out;
+  }
+
   function showPlayerLine(m, instant) {
     var text = String(m.content || "").trim();
     try {
+      /* 玩家的（动作描写）也放到左上角动作文本区；显示时不带括号。
+         写演出量归 wt-chat（别在别处写 window.__xxx，会多出同名全局告警） */
+      var acts = playerActions(text);
+      try {
+        if (WA2.chat && WA2.chat.setPendingAction) WA2.chat.setPendingAction(acts.join("　"), "");
+      } catch (e) {}
+      try { if (window.renderThinking) window.renderThinking({ noParen: true }); } catch (e) {}
       /* 玩家的话也用和角色台词同一套格式：名字牌在左上角写「你」，台词用「」括起来 */
       var plate = $("namePlate");
       if (plate) {

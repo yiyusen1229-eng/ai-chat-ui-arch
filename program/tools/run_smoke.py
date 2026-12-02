@@ -131,7 +131,7 @@ STEPS = [
     ("核心", "交叉淡化 31 项", "node", ["tools/test_fade.js"], 120),
     ("核心", "演出配置前端 16 项", "node", ["tools/test_perfcfg.js"], 120),
     ("核心", "热重载轮询前端 18 项", "node", ["tools/test_hotreload.js"], 120),
-    ("核心", "剧情重演前端 50 项", "node", ["tools/test_replay.js"], 120),
+    ("核心", "剧情重演前端 52 项", "node", ["tools/test_replay.js"], 120),
     ("边界", "长会话 / 缓存满 / 素材缺失", "py", ["tools/test_boundary.py"], 180),
     ("降级", "语音·场景·检索·阶段降级", "py", ["tools/test_degrade.py"], 180),
     ("静态", "后端语法 36 文件", "py", ["tools/test_py_syntax.py"], 120),
