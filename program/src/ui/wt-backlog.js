@@ -64,7 +64,17 @@
        程序刚起来那几秒 TTS 权重还没加载完就容易是 false，之后永远不变 ——
        结果整局回想里所有台词都变成灰气泡、点了连请求都不发（用户报「重播语音没反应」）。
        服务真没就绪时 /api/tts 会返回 503，下面 catch 里给提示就行。 */
-    const canReplay = (role === "assistant") && !narr && !!raw;
+    /* 2026-12-03：**只有带日语原文的台词才给白色「可重播」气泡**。
+       导入剧本里没有语音模型的角色（春希 / 武也 / 依绪 …）和旁白一样没有日语原文，
+       以前图标还是白的、点了没声；用户要求跟玩家句子一样默认灰掉。 */
+    var _kana = function (s) {
+      try { return !!(WA2.util && WA2.util.hasKana && WA2.util.hasKana(s)); }
+      catch (e) { return false; }
+    };
+    var _jaText = String(ja || "").trim();
+    var _rawText = String(raw || "").trim();
+    var _voiceText = _jaText || _rawText;
+    const canReplay = (role === "assistant") && !narr && !!_voiceText && _kana(_voiceText);
     ic.src = "assets/ui/history/" + (canReplay ? "icon_her" : "icon_me") + ".png";    ico.appendChild(ic);
     const body = document.createElement("div");
     body.className = "body";
@@ -104,7 +114,16 @@
         const i = parseInt(d.dataset.idx, 10);
         if (isNaN(i)) return;
         try {
-          if (WA2.replay && WA2.replay.start && WA2.replay.start(i)) toggleBacklog(false);
+          var ok = false;
+          if (window.__storyLines && window.__storyLines.length && window.__storyJump) {
+            ok = window.__storyJump(i);
+          } else if (window.__storyLines && window.__storyLines.length
+              && WA2.replay && WA2.replay.startWith) {
+            ok = WA2.replay.startWith(window.__storyLines, i);
+          } else if (WA2.replay && WA2.replay.start) {
+            ok = WA2.replay.start(i);
+          }
+          if (ok) toggleBacklog(false);
         } catch (err) {}
       });
     }
@@ -290,14 +309,25 @@
       done(gen);
     });
   }
-  /* 用当前 history 重建回想列表（读档 / 自动恢复 / 开新游戏时用） */
+  /* 回想的数据源：正常是 history；导入剧本回放中换成剧本（只给到当前进度，不提前透剧） */
+  function backlogSource() {
+    var sl = window.__storyLines;
+    if (sl && sl.length) {
+      var idx = 0;
+      try { idx = (WA2.replay && WA2.replay.index) ? WA2.replay.index() : 0; } catch (e) { idx = 0; }
+      return sl.slice(0, Math.max(0, Math.min(idx + 1, sl.length)));
+    }
+    return window.__history || (typeof history !== "undefined" ? history : []) || [];
+  }
+
+  /* 用「当前数据源」重建回想列表（读档 / 自动恢复 / 开新游戏 / 剧本回放时用） */
   function rebuildBacklog() {
     const list = $("historyList");
     if (!list) return;
     /* 行要整批重建：先断掉上一批的懒烘焙观察者，别让它攒着已删节点 */
     try { if (window.__uiTextReset) window.__uiTextReset(); } catch (e) {}
     list.innerHTML = "";
-    (window.__history || history || []).forEach(function (m, i) {
+    backlogSource().forEach(function (m, i) {
       if (!m) return;
       const isHer = m.role === "assistant";
       /* 中日显示切换：日文模式优先用这条记录里的日语原文（m.ja），没有才退回中文 */
@@ -317,6 +347,10 @@
     $("historyPanel").classList.toggle("show", backlogOpen);
     document.body.classList.toggle("histOpen", backlogOpen);
     if (backlogOpen) {
+      /* 剧本回放：列表不是逐句 addHistory 攒的，打开时按当前进度重建一次 */
+      if (window.__storyLines && window.__storyLines.length) {
+        try { rebuildBacklog(); } catch (e) {}
+      }
       const list = $("historyList");
       const toBottom = function () {
         if (!list) return;

@@ -692,3 +692,9 @@ body.autoOn #autoHud #autoIcon { display: block; }
 /* ON 用原素材（16×10），跟着绿色 ▶ 一起显隐；按比例缩到 10px 宽 */
 #autoHud #autoOnLabel { display: none; width: 10px; height: auto; margin-left: 2px; }
 body.autoOn #autoHud #autoOnLabel { display: block; }
+
+/* 导入剧本回放（P0）：输入栏藏起来，防止误发消息写进真存档；
+   工具栏/回想照旧可用（回想的数据源换成剧本，见 wt-backlog.backlogSource） */
+body.storyOn #inputBar { display:none; }
+/* 剧本自己的立绘层（wt-storyfx 动态插的 #storyFx）显示时，聊天用的单张立绘别碍事 */
+body.storyOn #spriteWrap { display:none; }

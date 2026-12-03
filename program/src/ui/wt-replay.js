@@ -25,7 +25,9 @@
     readCharMs: 500,   /* 没语音的句子：每个字的阅读时间（和 wt-play 同一口径） */
     readMinMs: 2000,
     readMaxMs: 30000,
-    prefetch: true     /* 语音预热：按顺序把后面的句子合成进服务端缓存 */
+    prefetch: true,    /* 语音预热：按顺序把后面的句子合成进服务端缓存 */
+    prefetchAhead: 3   /* 只预热后面这几句：导入剧本几百句，全预热会一直占着 TTS 合成锁，
+                          当前这句反而要排在预热后面，听感就是「点了没声音」 */
   };
 
   var state = {
@@ -39,11 +41,13 @@
     voiceBusy: false,   /* 当前这句正在等语音：预热先让路，别抢 TTS 合成锁 */
     prefetching: false,
     buildId: 0,
-    prefetched: {}
+    prefetched: {},
+    storyLines: null      /* 外部剧本（P0 导入的剧本回放）；有值时优先于 window.__history */
   };
   var snap = null;
 
   function lines() {
+    if (state.storyLines) return state.storyLines;
     var l = window.__history;
     if (l && l.length !== undefined) return l;
     try { if (typeof history !== "undefined" && history) return history; } catch (e) {}
@@ -147,7 +151,11 @@
       action_zh: String(m.act || m.action_zh || ""),
       bg: String(m.bg || ""),
       outfit: String(m.outfit || ""),
-      bgm: String(m.bgm || "")
+      bgm: String(m.bgm || ""),
+      /* 导入剧本里「有台词但原作没给说话人」的行：显示「」但不挂名字牌 */
+      noName: !!m.noName,
+      /* 逐句演出：不在 step() 里先改画面，交给渲染层在「文字/语音真的出现」那一刻应用 */
+      fx: m.fx || null
     };
   }
 
@@ -317,6 +325,9 @@
     if (i >= list.length) { finish(); return false; }
     state.idx = i;
     var m = list[i] || {};
+    /* 导入剧本的逐句演出（背景/CG/立绘/BGM）：**不在这里应用**。
+       step() 一进来就换立绘，但文字/语音要等 TTS 合成完才出，看起来就是「立绘先跳、文本后到」。
+       现在交给 wt-chat 的 renderNow（文字和语音一起出的那一刻）按 d.fx 应用。 */
     var p;
     if (m.role === "user") p = showPlayerLine(m, opt && opt.instant);
     else if (m.role === "assistant") p = renderHistoryLine(m, opt);
@@ -325,6 +336,16 @@
     state.voiceBusy = !!(m && m.role === "assistant" && !(opt && opt.mute) && jaOf(m));
     state.pending = p;
     state.pendingDone = false;
+    /* 预热窗口跟着当前句前进（只预后面几小句）；稍微晚一点再发，让当前句的
+       语音请求先排到 TTS 队列前面（以前 start() 里先预热，当前句要排到最后）。 */
+    if (state._pfTimer) { clearTimeout(state._pfTimer); state._pfTimer = null; }
+    if (!state.ff && m && m.role === "assistant" && !(opt && opt.mute) && jaOf(m)) {
+      state._pfTimer = setTimeout(function () {
+        state._pfTimer = null;
+        if (!state.active || state.ff || state.idx !== i) return;
+        try { prefetchStart(i); } catch (e) {}
+      }, 600);
+    }
     Promise.resolve(p).then(function () {
       state.voiceBusy = false;
       state.pendingDone = true;
@@ -394,13 +415,16 @@
   }
 
   /* ---------- 语音预热：按顺序把后面的句子合成进服务端缓存 ---------- */
-  function voiceUrl(m, ja, hs) {
+  function voiceUrl(m, ja, hs, text) {
+    var t = (text === undefined) ? ja : text;
     var emo = String(m.emo || "").trim();
     if (!emo) { try { emo = window.emoOf ? String(window.emoOf(ja) || "") : ""; } catch (e) { emo = ""; } }
-    var q = "text=" + encodeURIComponent(ja) + "&lang=ja" +
+    var q = "text=" + encodeURIComponent(t) + "&lang=ja" +
             "&emotion=" + encodeURIComponent(emo || "calm") +
             "&hscene=" + (hs ? "1" : "0") +
-            "&speak_ja=" + encodeURIComponent(ja);
+            /* 分句播放时 speak_ja 必须是**这一小段**：后端见到 speak_ja 就直接念它，
+               传整句的话每段都会合成出整句、播三遍（用户 2026-12-03 报「上一句没说完下一句开始」） */
+            "&speak_ja=" + encodeURIComponent(t);
     var who = String(m.cid || m.speaker || "");
     if (who) q += "&char=" + encodeURIComponent(who);
     return "/api/tts?" + q;
@@ -427,6 +451,8 @@
       if (!state.prefetching || !state.active || bid !== state.buildId) return;
       var list = lines();
       if (i >= list.length) { state.prefetching = false; return; }
+      /* 只预热当前句后面的几小句：剧本几百句全预热会一直占着 TTS 合成锁 */
+      if (i > from + (C.prefetchAhead || 3)) { state.prefetching = false; return; }
       /* 已经播过的不用预热 */
       if (i <= state.idx) { setTimeout(function () { walk(i + 1, hsNow); }, 0); return; }
       /* 当前句还在等语音：让路，过一会儿再看 */
@@ -439,14 +465,29 @@
       state.prefetched[i] = 1;
       var f = window.fetch || (typeof fetch !== "undefined" ? fetch : null);
       if (!f) { state.prefetching = false; return; }
-      var url;
-      try { url = voiceUrl(m, ja, hsNow); } catch (e) { url = ""; }
-      var done = function () { setTimeout(function () { walk(i + 1, hsNow); }, 0); };
+      /* 回放长句是按句读分段念的（wt-voice.speakReplyChunks）：这里只预第一段 ——
+         它决定「这句话多久开始出声」；后面的段由 speakReplyChunks 边播边合成（流水线）。 */
+      var chunks = [ja];
       try {
-        var r = f(url);
-        if (r && r.then) r.then(done, done);
-        else done();
-      } catch (e) { done(); }
+        if (WA2.voice && WA2.voice.splitChunks) {
+          var _cs = WA2.voice.splitChunks(ja) || [];
+          if (_cs.length) chunks = [_cs[0]];
+        }
+      } catch (e) { chunks = [ja]; }
+      var ci = 0;
+      (function nextChunk() {
+        if (!state.prefetching || !state.active || bid !== state.buildId) return;
+        if (ci >= chunks.length) { setTimeout(function () { walk(i + 1, hsNow); }, 0); return; }
+        var url;
+        try { url = voiceUrl(m, ja, hsNow, chunks[ci]); } catch (e) { url = ""; }
+        ci++;
+        var done = function () { setTimeout(nextChunk, 0); };
+        try {
+          var r = url ? f(url) : null;
+          if (r && r.then) r.then(done, done);
+          else done();
+        } catch (e) { done(); }
+      })();
     })(from + 1, hs);
   }
 
@@ -474,8 +515,8 @@
     try { document.body.classList.add("replayOn"); } catch (e) {}
     try { if (window.toggleBacklog) window.toggleBacklog(false); } catch (e) {}
     paint();
-    prefetchStart(i);
-    /* 不再加额外提示条：自动/快进就是工具栏那两个既有按钮，画面点击本身就是「下一句」 */
+    /* 预热不在这里发：先让 step() 把当前句的语音请求排进 TTS 队列，
+       再由 step() 的延时器预热后面几小句（以前先预热，当前句反而排到队尾）。 */
     step({ instant: false, mute: false });
     return true;
   }
@@ -495,13 +536,40 @@
     try { document.body.classList.remove("replayOn"); document.body.classList.remove("ffOn"); } catch (e) {}
     paint();
     try { WA2.perf && WA2.perf.end("REPLAYING"); } catch (e) {}
+    /* 先撤掉剧本自己的演出层（背景由 restore() 还原成快照里的那张） */
+    try { if (WA2.storyfx) WA2.storyfx.clear(); } catch (e) {}
     restore();
+    var _wasStory = !!state.storyLines;   /* 外部剧本回放：退出后回标题画面 */
+    state.storyLines = null;
+    if (_wasStory) { try { if (window.__onStoryStop) window.__onStoryStop(); } catch (e) {} }
     return true;
   }
 
   /* ---------- 事件：只在重演中接管（capture，早于 wt-nav / wt-auto） ---------- */
+  function hiddenUI() {
+    return document.body.classList.contains("uiHidden");
+  }
+  /* 回想面板开着时，键盘/点击/右键都交给回想面板自己处理：
+     以前回放里按 Esc 会直接退出回放（面板还开着）、点面板外还会翻页（2026-12-03 报「点回想键直接退出」）。 */
+  function backlogShowing() {
+    try {
+      var p = document.getElementById("historyPanel");
+      if (p && p.classList.contains("show")) return true;
+      return document.body.classList.contains("histOpen");
+    } catch (e) { return false; }
+  }
+  function toggleHideUI() {
+    document.body.classList.toggle("uiHidden");
+  }
   function onDocClick(e) {
     if (!state.active) return;
+    /* 隐藏 UI 状态下点一下 = 把界面叫回来（galgame 手感；以前这一下会直接翻到下一句） */
+    if (hiddenUI()) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      toggleHideUI();
+      return;
+    }
     var t = e.target;
     var tb = (t && t.closest) ? t.closest("#toolbar .tb") : null;
     if (tb) {
@@ -509,15 +577,27 @@
       if (a === "play") { e.preventDefault(); e.stopImmediatePropagation(); setAuto(!state.auto); return; }
       if (a === "ff") { e.preventDefault(); e.stopImmediatePropagation(); setFF(!state.ff); return; }
       if (a === "rew") {
+        /* 回想键：回放中**不能 stop()** —— 那样会走 __onStoryStop 直接回标题，
+           用户看到的就是「点回想键直接退出」（2026-12-03 报）。
+           回想的行本来就是从剧本来的（wt-backlog 的 backlogSource 认 __storyLines），
+           点某一行会走 __storyJump 从那句重播。这里只把自动/快进停掉，
+           免得面板开着的时候后面还在翻页。 */
         e.preventDefault(); e.stopImmediatePropagation();
-        stop();
-        try { if (window.toggleBacklog) window.toggleBacklog(true); } catch (err) {}
+        setAuto(false);
+        setFF(false);
+        try {
+          if (window.toggleBacklog) window.toggleBacklog(!backlogShowing());
+        } catch (err) {}
         return;
       }
-      if (a === "close") { e.preventDefault(); e.stopImmediatePropagation(); stop(); return; }
-      return;   /* 其它工具栏按钮照常 */
+      /* 右下角那个按钮 = 隐藏 UI（和聊天界面一致），**不是**退出回放；
+         退出回放走 ESC / 右键。用户 2026-12-03 报「隐藏 UI 键变成了退出」。 */
+      if (a === "close") { e.preventDefault(); e.stopImmediatePropagation(); toggleHideUI(); return; }
+      return;   /* 其它工具栏按钮照常（存档 / 读档 / 设置 / 回想） */
     }
-    if (t && t.closest && (t.closest("#inputBar") || t.closest("#menuBar") || t.closest(".choiceWrap"))) return;
+    if (t && t.closest && (t.closest("#inputBar") || t.closest("#menuBar") || t.closest(".choiceWrap")
+        || t.closest("#historyPanel"))) return;   /* 回想面板自己处理（点行 = 从这句重演） */
+    if (backlogShowing()) return;                /* 回想开着：点空白处不翻页 */
     var gs = document.getElementById("gameScreen");
     if (gs && t && gs.contains(t)) {
       e.preventDefault();
@@ -528,14 +608,18 @@
 
   function onDocKey(e) {
     if (!state.active) return;
+    if (backlogShowing()) return;      /* Esc 关回想（wt-nav 处理），别退出回放 */
     if (e.key === "Escape") { e.preventDefault(); e.stopImmediatePropagation(); stop(); return; }
     if (e.key === " " || e.key === "Enter") { e.preventDefault(); e.stopImmediatePropagation(); advance(); }
   }
 
   function onDocCtx(e) {
     if (!state.active) return;
+    if (backlogShowing()) return;      /* 回想开着：右键先关回想（game.js 处理） */
     e.preventDefault();
     e.stopImmediatePropagation();
+    /* 隐藏 UI 时右键 = 先把界面叫回来，再右键一次才退出回放 */
+    if (hiddenUI()) { toggleHideUI(); return; }
     stop();
   }
 
@@ -547,6 +631,16 @@
 
   var api = {
     start: start,
+    /* P0：用外部剧本列表回放（不碰 window.__history / 存档） */
+    startWith: function (list, fromIdx) {
+      if (state.active) return false;
+      if (!list || !list.length) { toast("这部还没导入", 2200); return false; }
+      state.storyLines = list.slice();
+      var r = start(fromIdx || 0);
+      if (!r) state.storyLines = null;
+      return r;
+    },
+    isStory: function () { return !!state.storyLines; },
     stop: stop,
     advance: advance,
     next: advance,

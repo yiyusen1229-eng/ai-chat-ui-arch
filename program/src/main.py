@@ -495,6 +495,7 @@ from api_cleanup import CleanupApi
 from api_choice import ChoiceApi
 from api_memory import MemoryApi
 from api_update import UpdateApi
+from api_story import StoryApi
 from text_parse import (
     ACTION_RE, split_scene, split_emotion, split_action, split_thinking,
     ja_clean as _ja_clean, ja_ok as _ja_ok,
@@ -1146,7 +1147,7 @@ def _memory_repair_worker(msgs, slot, sig, target):
 
 class Handler(UpdateApi, ChatApi, WindowApi, CharApi, CharPackApi, MemoryApi,
               ModelCfgApi, TtsApi, TextApi, GlyphApi, LogApi, PerfCfgApi, HotReloadApi, WizardApi,
-              CleanupApi, ChoiceApi,
+              CleanupApi, ChoiceApi, StoryApi,
               SimpleHTTPRequestHandler):
     def __init__(self, *a, **kw):
         super().__init__(*a, directory=UI_DIR, **kw)
@@ -1440,6 +1441,11 @@ class Handler(UpdateApi, ChatApi, WindowApi, CharApi, CharPackApi, MemoryApi,
             return self._update_check()
         if self.path.startswith("/api/version"):
             return self._version_info()
+        # 导入剧本（固定式隐藏存档）：P0 从菜单点条目从头回放
+        if self.path.startswith("/api/story/list"):
+            return self._story_list()
+        if self.path.startswith("/api/story/load"):
+            return self._story_load()
         if self.path.startswith("/api/open_url"):
             return self._open_url()
         if self.path == "/api/voice/ok":
@@ -1966,6 +1972,7 @@ def serve_only(prefer_port=None):
     """
     os.environ.setdefault("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
                           "--autoplay-policy=no-user-gesture-required")
+    _import_asset_pack_argv()          # --serve-only 也认资源补丁（方便自测/装素材）
     runstate.install_hooks()
     runstate.begin(APP_NAME, _VERSION)
     _log_maintenance()
@@ -2013,7 +2020,31 @@ def serve_only(prefer_port=None):
     return port
 
 
+def _import_asset_pack_argv():
+    """资源补丁：拖到程序图标 / 启动脚本上 → argv 里带 zip 路径，先装素材再开窗。
+
+    返回 True 表示装了（素材清单要重扫）。窗口模式、--serve-only 都走这里。
+    """
+    try:
+        import assetpack
+        r = assetpack.run_argv(ASSETS_DIR, datadir.sub("story"), log=log)
+        if r == "ok":
+            try:
+                _write_asset_report()
+            except Exception:
+                pass
+            return True
+    except Exception as e:
+        try:
+            log("资源补丁处理失败: %s" % e, "WARN")
+        except Exception:
+            pass
+    return False
+
+
 def main(prefer_port=None):
+    # 资源补丁：拖到程序图标 / 启动脚本上 → argv 里带一个 zip 路径，先装素材再开窗
+    _import_asset_pack_argv()
     runstate.install_hooks()
     runstate.begin(APP_NAME, _VERSION)
     _log_maintenance()
@@ -2158,6 +2189,8 @@ if __name__ == "__main__":
                     help="只起 HTTP 服务，不创建窗口（调后端用）")
     ap.add_argument("--port", type=int, default=None,
                     help="指定端口（默认 8771，占用则自动换）")
+    ap.add_argument("--asset-pack", default="",
+                    help="先导入这个资源补丁 zip，再启动（也可以直接把 zip 拖到启动脚本上）")
     args = ap.parse_args()
 
     if args.serve_only:

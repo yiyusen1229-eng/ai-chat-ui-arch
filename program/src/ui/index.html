@@ -7,7 +7,7 @@
 <link rel="stylesheet" href="screens-base.css?v=20261202010000">
 <link rel="stylesheet" href="opt-screen.css?v=20261202010000">
 <link rel="stylesheet" href="save-screen.css?v=20261202010000">
-<link rel="stylesheet" href="game450.css?v=20261202183500">
+<link rel="stylesheet" href="game450.css?v=20261203011000">
 <link rel="stylesheet" href="unifont.css?v=20261202140000">
 <link rel="stylesheet" href="opt.css?v=20261202133000">
   <link rel="stylesheet" href="menubar.css?v=20261202010000">
@@ -51,17 +51,17 @@
   <nav id="novelMenu" aria-hidden="true">
     <div class="cols">
       <div class="col">
-        <button data-act="novel-item"><img class="off" src="assets/menu/n0.png" alt=""><img class="on" src="assets/menu/n0_on.png" alt=""></button>
-        <button data-act="novel-item"><img class="off" src="assets/menu/n2.png" alt=""><img class="on" src="assets/menu/n2_on.png" alt=""></button>
-        <button data-act="novel-item"><img class="off" src="assets/menu/n4.png" alt=""><img class="on" src="assets/menu/n4_on.png" alt=""></button>
-        <button data-act="novel-item"><img class="off" src="assets/menu/n6.png" alt=""><img class="on" src="assets/menu/n6_on.png" alt=""></button>
-        <button data-act="novel-item"><img class="off" src="assets/menu/n8.png" alt=""><img class="on" src="assets/menu/n8_on.png" alt=""></button>
+        <button data-act="novel-item" data-story="n0"><img class="off" src="assets/menu/n0.png" alt=""><img class="on" src="assets/menu/n0_on.png" alt=""></button>
+        <button data-story="n2" data-act="novel-item"><img class="off" src="assets/menu/n2.png" alt=""><img class="on" src="assets/menu/n2_on.png" alt=""></button>
+        <button data-story="n4" data-act="novel-item"><img class="off" src="assets/menu/n4.png" alt=""><img class="on" src="assets/menu/n4_on.png" alt=""></button>
+        <button data-story="n6" data-act="novel-item"><img class="off" src="assets/menu/n6.png" alt=""><img class="on" src="assets/menu/n6_on.png" alt=""></button>
+        <button data-story="n8" data-act="novel-item"><img class="off" src="assets/menu/n8.png" alt=""><img class="on" src="assets/menu/n8_on.png" alt=""></button>
       </div>
       <div class="col">
-        <button data-act="novel-item"><img class="off" src="assets/menu/n1.png" alt=""><img class="on" src="assets/menu/n1_on.png" alt=""></button>
-        <button data-act="novel-item"><img class="off" src="assets/menu/n3.png" alt=""><img class="on" src="assets/menu/n3_on.png" alt=""></button>
-        <button data-act="novel-item"><img class="off" src="assets/menu/n5.png" alt=""><img class="on" src="assets/menu/n5_on.png" alt=""></button>
-        <button data-act="novel-item"><img class="off" src="assets/menu/n7.png" alt=""><img class="on" src="assets/menu/n7_on.png" alt=""></button>
+        <button data-story="n1" data-act="novel-item"><img class="off" src="assets/menu/n1.png" alt=""><img class="on" src="assets/menu/n1_on.png" alt=""></button>
+        <button data-story="n3" data-act="novel-item"><img class="off" src="assets/menu/n3.png" alt=""><img class="on" src="assets/menu/n3_on.png" alt=""></button>
+        <button data-story="n5" data-act="novel-item"><img class="off" src="assets/menu/n5.png" alt=""><img class="on" src="assets/menu/n5_on.png" alt=""></button>
+        <button data-story="n7" data-act="novel-item"><img class="off" src="assets/menu/n7.png" alt=""><img class="on" src="assets/menu/n7_on.png" alt=""></button>
       </div>
     </div>
     <div class="pagemenu">
@@ -75,18 +75,19 @@
        （和电子小说页的返回同一行）。条目只放按钮；系统设置 = 打开设置界面。 -->
   <nav id="vdMenu" aria-hidden="true">
     <div class="col">
-      <button data-act="vd-item"><img class="off" src="assets/menu/v0.png" alt=""><img class="on" src="assets/menu/v0_on.png" alt=""></button>
-      <button data-act="vd-item"><img class="off" src="assets/menu/v1.png" alt=""><img class="on" src="assets/menu/v1_on.png" alt=""></button>
-      <button data-act="vd-item"><img class="off" src="assets/menu/v2.png" alt=""><img class="on" src="assets/menu/v2_on.png" alt=""></button>
-      <button data-act="vd-item"><img class="off" src="assets/menu/v3.png" alt=""><img class="on" src="assets/menu/v3_on.png" alt=""></button>
-      <button data-act="vd-item"><img class="off" src="assets/menu/v4.png" alt=""><img class="on" src="assets/menu/v4_on.png" alt=""></button>
-      <button data-act="vd-item"><img class="off" src="assets/menu/v5.png" alt=""><img class="on" src="assets/menu/v5_on.png" alt=""></button>
+      <button data-story="v0" data-act="vd-item"><img class="off" src="assets/menu/v0.png" alt=""><img class="on" src="assets/menu/v0_on.png" alt=""></button>
+      <button data-story="v1" data-act="vd-item"><img class="off" src="assets/menu/v1.png" alt=""><img class="on" src="assets/menu/v1_on.png" alt=""></button>
+      <button data-story="v2" data-act="vd-item"><img class="off" src="assets/menu/v2.png" alt=""><img class="on" src="assets/menu/v2_on.png" alt=""></button>
+      <button data-story="v3" data-act="vd-item"><img class="off" src="assets/menu/v3.png" alt=""><img class="on" src="assets/menu/v3_on.png" alt=""></button>
+      <button data-story="v4" data-act="vd-item"><img class="off" src="assets/menu/v4.png" alt=""><img class="on" src="assets/menu/v4_on.png" alt=""></button>
+      <button data-story="v5" data-act="vd-item"><img class="off" src="assets/menu/v5.png" alt=""><img class="on" src="assets/menu/v5_on.png" alt=""></button>
     </div>
     <div class="pagemenu">
       <button data-act="vdopt" class="mi"><img class="off" src="assets/menu/sopt.png" alt=""><img class="on" src="assets/menu/sopt_on.png" alt=""></button>
       <button data-act="vdback" class="mi"><img class="off" src="assets/menu/back.png" alt=""><img class="on" src="assets/menu/back_on.png" alt=""></button>
     </div>
   </nav>
+
 
   <div id="titleMenuLabel" data-no-uitext></div>
   <img id="copyright" src="assets/copyright.png" alt="">
@@ -378,17 +379,19 @@
 <script src="wt-hotreload.js?v=20261202010000"></script>
 <script src="wt-voice.js?v=20261202010000"></script>
 <script src="wt-text.js?v=20261202010000"></script>
-<script src="wt-backlog.js?v=20261202010000"></script>
+<script src="wt-backlog.js?v=20261202212500"></script>
 <script src="wt-choices.js?v=20261202010000"></script>
 <script src="wt-chat.js?v=20261202010000"></script>
   <script src="wt-play.js?v=20261202010000"></script>
   <script src="wt-auto.js?v=20261202010000"></script>
-  <script src="wt-replay.js?v=20261202010000"></script>
+  <script src="wt-replay.js?v=20261203011000"></script>
+  <script src="wt-story.js?v=20261203011000"></script>
+  <script src="wt-storyfx.js?v=20261203011000"></script>
   <script src="wt-session.js?v=20261202010000"></script>
 <script src="wt-cost.js?v=20261202010000"></script>
 <script src="wt-mood.js?v=20261202010000"></script>
 <script src="wt-gdi.js?v=20261202010000"></script>
-<script src="wt-nav.js?v=20261202183500"></script>
+<script src="wt-nav.js?v=20261203011000"></script>
 <script src="wt-window.js?v=20261202010000"></script>
 <script src="wt-firstrun.js?v=20261202140000"></script>
 <script src="wt-export.js?v=20261202010000"></script>

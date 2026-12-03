@@ -110,6 +110,18 @@ def session_save(data):
             "messages": data.get("messages") or [],
             "meta": data.get("meta") or {},
         }
+        # 剧本回放存档（2026-12-03）：电子小说里存/读档不存对话，只存「哪部剧本 + 第几句」，
+        # 读档 = 从那里重放（像 galgame）。这里把标记原样落盘，列表里也带出来给前端画标签。
+        story = data.get("story")
+        if isinstance(story, dict) and story.get("id"):
+            payload["story"] = {
+                "id": str(story.get("id") or "")[:32],
+                "line": int(story.get("line") or 0),
+                "title": str(story.get("title") or "")[:120],
+                "preview": str(story.get("preview") or "")[:200],
+                # 存档槽右侧显示的类型标签：电子小说 / Voice Drama
+                "kind": ("vd" if str(story.get("kind") or "") == "vd" else "novel"),
+            }
         # 记忆书（可选）：有就原样存，没有就不写 —— 旧档照样能读
         mem = data.get("memory")
         if isinstance(mem, dict):
@@ -119,6 +131,7 @@ def session_save(data):
         _write_atomic(path, payload)
         _SESS_CACHE.pop(os.path.basename(path), None)
         return {"ok": True, "slot": slot, "count": len(payload["messages"]),
+                "story": payload.get("story") or None,
                 "saved_at": payload["saved_at"], "schema_version": SCHEMA_VERSION}
     except Exception as e:
         return {"ok": False, "error": str(e)}
@@ -221,9 +234,15 @@ def _session_brief(path, fname):
                     break
         meta = d.get("meta") or {}
         ver = _ver_of(d)
+        story = d.get("story") or None
+        # 剧本回放存档没有对话，槽位第一句用 story.preview
+        if not preview and isinstance(story, dict):
+            preview = str(story.get("preview") or "")
         rec = {"slot": d.get("slot"), "saved_at": d.get("saved_at"),
                "count": len(msgs), "preview": preview[:60],
                "bg": meta.get("bg", ""),
+               # 剧本回放存档：{id, line, title}；列表里画「剧情回放」标签、读档走重放
+               "story": story,
                # 缩略图不塞进列表：只报有没有，本体走 /api/session/thumb
                "thumb": bool(meta.get("thumb")),
                "schema_version": ver,

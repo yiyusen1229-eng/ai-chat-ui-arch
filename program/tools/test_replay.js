@@ -234,9 +234,11 @@ const sleep = function (ms) { return new Promise(function (r) { setTimeout(r, ms
         muted.length > 0 && muted.every(function (c) { return c[2].instant === true; }), muted.slice(0, 2));
 
   /* ---------- 8. 语音预热 ---------- */
+  /* 2026-12-03：预热改成「当前句先排进 TTS 队列，再延迟预热后面几小句」，
+     所以这里要等过延迟窗口（600ms）才看得到请求。 */
   fetchUrls.length = 0;
   R.start(1);
-  await sleep(80);
+  await sleep(900);
   const pre = fetchUrls.filter(function (u) { return /\/api\/tts/.test(u); });
   check("预热请求了语音", pre.length > 0, fetchUrls.length);
   check("预热请求带日语原文", pre.some(function (u) { return /speak_ja=/.test(u) && /lang=ja/.test(u); }), pre[0]);

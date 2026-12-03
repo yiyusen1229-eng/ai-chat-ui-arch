@@ -53,7 +53,7 @@
 
   /* 槽位里的缩略图 / 时间戳 / 首句（有数据才有） */
   function fillContent(el, d) {
-    var parts = ["thumb", "date", "sent"];
+    var parts = ["thumb", "date", "sent", "savetag"];
     if (!d) {
       parts.forEach(function (k) {
         var n = el.querySelector("." + k);
@@ -92,6 +92,22 @@
       se.innerHTML = txt
         ? '<img src="/api/text?text=' + encodeURIComponent(txt) + '&plain=1" alt="">'
         : "";
+    }
+    /* 剧本回放存档：右上角挂内容类型标签（电子小说 / Voice Drama）。
+       用**解包 UI 素材**（T0100 那两行烤出来的菜单字图，assets/menu/*.png），
+       不要用 /api/text 的字模现画 —— 字模字体和原作 UI 不一致（用户 2026-12-03 要求）。 */
+    var tag = el.querySelector(".savetag");
+    var wantTag = !!(d.story && d.story.id);
+    if (wantTag) {
+      if (!tag) { tag = document.createElement("div"); tag.className = "savetag"; el.appendChild(tag); }
+      var _kind = (d.story.kind === "vd") ? "vd" : "novel";
+      if (tag.getAttribute("data-k") !== _kind) {
+        tag.setAttribute("data-k", _kind);
+        tag.innerHTML = '<img src="assets/menu/' +
+          (_kind === "vd" ? "voice" : "novel") + '.png" alt="">';
+      }
+    } else if (tag) {
+      tag.remove();
     }
   }
 
@@ -218,6 +234,28 @@
   }
 
   var _lastSaveAt = 0;
+  /* 现在是不是剧本回放中（电子小说 / 剧情重演）：是的话存档只写「剧本 + 句号」标记，
+     读档就从那句重放（像 galgame），不碰聊天 history。 */
+  function storyMark() {
+    try {
+      var sl = window.__storyLines;
+      if (!sl || !sl.length) return null;
+      if (!WA2.replay || !WA2.replay.isActive || !WA2.replay.isActive()) return null;
+      var i = WA2.replay.index();
+      var line = sl[Math.min(Math.max(0, i), sl.length - 1)] || {};
+      var meta = window.__storyMeta || {};
+      var sid = String(meta.story_id || "");
+      return {
+        id: sid,
+        line: i,
+        title: (window.__storyTitle ? window.__storyTitle(sid) : sid),
+        preview: String(line.zh || line.content || "").replace(/\s+/g, " ").slice(0, 60),
+        /* 存档列表右侧的类型标签：电子小说 / Voice Drama（老存档没有 kind，按电子小说算） */
+        kind: String(meta.kind || "novel")
+      };
+    } catch (e) { return null; }
+  }
+
   function saveTo(idx) {
     /* 防抖：一次点击只写一次（之前重复绑定导致同一秒写了 8 次，
        最后一次可能把前面的内容覆盖成空档） */
@@ -227,16 +265,26 @@
 
     busy = true;
     var meta = (window.__saveMeta && window.__saveMeta()) || {};
-    /* 存档时把当前画面截图放进缩略图 */
-    if (window.__grabThumb) {
-      try { meta.thumb = window.__grabThumb() || ""; } catch (e) { meta.thumb = ""; }
-    }
+    var story = storyMark();
     var body = {
       slot: String(idx),
       /* 完整保存：不截断（回想界面要能翻到每一条）。裁剪只发生在"发给模型"那一侧 */
       messages: (window.__history || []),
-      meta: meta
+      meta: meta,
+      story: story
     };
+    if (story) body.messages = [];   /* 剧本存档不存对话，只存标记 */
+    /* 缩略图：__grabThumb 现在是 Promise（剧本回放要等背景图加载完再画，
+       以前同步画只能拿到空的 __curBg，槽位就是一片黑） */
+    var _thumbP = Promise.resolve("");
+    if (window.__grabThumb) {
+      try {
+        _thumbP = Promise.resolve(window.__grabThumb()).then(function (v) { return v || ""; },
+                                                             function () { return ""; });
+      } catch (e) { _thumbP = Promise.resolve(""); }
+    }
+    _thumbP.then(function (thumb) {
+    meta.thumb = thumb || "";
     fetch("/api/session/save", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -255,6 +303,7 @@
         }
       })
       .catch(function (e) { busy = false; console.warn("[save] 失败", e); });
+    });   /* _thumbP.then */
   }
 
   /* 覆盖确认：点「是」才写，点「否」/外面什么都不做 */
@@ -291,7 +340,7 @@
     });
   }
 
-  /* 读档：载入这条记录，回到游戏，之后的和纱从这句话往下接 */
+  /* 读档：普通档 = 载入对话继续聊；剧本回放档 = 从存档那句重新回放（不读写聊天历史） */
   function loadFrom(idx) {
     busy = true;
     fetch("/api/session/load?slot=" + idx, { cache: "no-store" })
@@ -300,6 +349,13 @@
         busy = false;
         if (d && d.ok) {
           if (window.__closeScreens) window.__closeScreens();
+          /* 剧本回放存档（后端标了 story 标签）：只从那一句重放 */
+          if (d.story && d.story.id && window.__playStoryAt) {
+            try { if (WA2.replay && WA2.replay.isActive && WA2.replay.isActive()) WA2.replay.stop(); } catch (e) {}
+            if (window.__playStoryAt(d.story.id, d.story.line || 0)) return;
+          }
+          /* 普通档：如果当前正在剧本回放，先退出回放再载入聊天存档 */
+          try { if (WA2.replay && WA2.replay.isActive && WA2.replay.isActive()) WA2.replay.stop(); } catch (e) {}
           if (window.__loadSession) window.__loadSession(d);
         } else {
           showToast("这个槽位读不出来");
@@ -332,9 +388,9 @@
     var isSaveMode = !!(sc && sc.classList.contains("mode-save"));
 
     if (isSaveMode) {
-      /* 规则：当前历史至少两条对话才允许存档 */
+      /* 规则：当前历史至少两条对话才允许存档；剧本回放中不要求（存的是剧本标记） */
       var n = (window.__history || []).length;
-      if (n < 2) {
+      if (n < 2 && !storyMark()) {
         showToast("对话不足两条，不能存档");
         return;
       }

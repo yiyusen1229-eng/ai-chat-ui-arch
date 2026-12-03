@@ -348,8 +348,10 @@
     window.__saveHintTimer = setTimeout(function () { h.textContent = ""; }, 1500);
   };
 
-  /* 存档界面用：把当前画面（背景 CG + 立绘）截成缩略图
-     160x100，和槽位的缩略图框同比例 */
+  /* 存档界面用：把当前画面（背景 + 立绘 / CG）截成缩略图，160x100，和槽位同比例。
+     返回 Promise<string>：要等图片 onload 再画。以前是同步画，剧本回放的背景在
+     #bgLayer 的 CSS background 上、__curBg 是空的 —— 缩略图就是一片黑
+     （用户 2026-12-03 报「存档槽位缩略图一片黑」）。 */
   window.__grabThumb = function () {
     try {
       var W = 160, H = 100;
@@ -357,28 +359,81 @@
       cv.width = W; cv.height = H;
       var g = cv.getContext("2d");
       g.fillStyle = "#0a1622"; g.fillRect(0, 0, W, H);
-
-      var bg = window.__curBg;
-      if (bg && bg.complete && bg.naturalWidth) {
-        var s = Math.max(W / bg.naturalWidth, H / bg.naturalHeight);
-        var w = bg.naturalWidth * s, h = bg.naturalHeight * s;
-        g.drawImage(bg, (W - w) / 2, (H - h) / 2, w, h);
-      }
       var stage = document.getElementById("stage");
-      var sp = document.getElementById("sprite");
-      if (stage && sp && sp.naturalWidth) {
-        var sr = stage.getBoundingClientRect();
-        var r = sp.getBoundingClientRect();
-        if (sr.width > 0 && sr.height > 0) {
-          g.drawImage(sp,
-            (r.left - sr.left) / sr.width * W,
-            (r.top - sr.top) / sr.height * H,
-            r.width / sr.width * W,
-            r.height / sr.height * H);
+      var sr = stage ? stage.getBoundingClientRect() : { left: 0, top: 0, width: 1280, height: 720 };
+      function load(src) {
+        return new Promise(function (res) {
+          if (!src || src.slice(0, 5) === "blob:") { res(null); return; }
+          var im = new Image();
+          im.onload = function () { res(im); };
+          im.onerror = function () { res(null); };
+          im.src = src;
+        });
+      }
+      function cover(im) {
+        if (!im || !im.naturalWidth) return;
+        var s = Math.max(W / im.naturalWidth, H / im.naturalHeight);
+        var w = im.naturalWidth * s, h = im.naturalHeight * s;
+        g.drawImage(im, (W - w) / 2, (H - h) / 2, w, h);
+      }
+      function drawEl(im, el) {
+        if (!im || !im.naturalWidth || !el || !sr.width || !sr.height) return;
+        var r = el.getBoundingClientRect();
+        var op = parseFloat(el.style.opacity || "1");
+        if (isNaN(op)) op = 1;
+        g.globalAlpha = Math.max(0, Math.min(1, op));
+        g.drawImage(im,
+          (r.left - sr.left) / sr.width * W, (r.top - sr.top) / sr.height * H,
+          r.width / sr.width * W, r.height / sr.height * H);
+        g.globalAlpha = 1;
+      }
+      var onStory = false;
+      try { onStory = document.body.classList.contains("storyOn"); } catch (e) {}
+      var chain = Promise.resolve();
+      if (onStory) {
+        var bgU = "";
+        try {
+          /* 不用复杂正则（check_split 的简易词法器会被转义引号绕晕），手工拆 url(...) */
+          var l = document.getElementById("bgLayer");
+          var v = l ? (window.getComputedStyle(l).backgroundImage || "") : "";
+          var i0 = v.indexOf("url(");
+          if (i0 >= 0) {
+            var s0 = v.slice(i0 + 4);
+            var i1 = s0.indexOf(")");
+            if (i1 >= 0) s0 = s0.slice(0, i1);
+            /* 引号用 charCode 判断（34 = "，39 = '）：别在源码里写引号字符本身，
+               check_split 的简易字符串剥离会被 `'"'` 这种写法带偏 */
+            var c0 = s0.charCodeAt(0);
+            if (c0 === 34 || c0 === 39) s0 = s0.slice(1);
+            var n0 = s0.length;
+            var c1 = n0 ? s0.charCodeAt(n0 - 1) : 0;
+            if (c1 === 34 || c1 === 39) s0 = s0.slice(0, -1);
+            bgU = s0;
+          }
+        } catch (e) {}
+        chain = chain.then(function () { return load(bgU); }).then(function (im) { cover(im); });
+        var cgEl = document.getElementById("storyCg");
+        if (cgEl && cgEl.getAttribute("src") && cgEl.style.opacity !== "0") {
+          var cgU = cgEl.getAttribute("src");
+          chain = chain.then(function () { return load(cgU); }).then(function (im) { cover(im); });
+        }
+        var box = document.getElementById("storySprites");
+        var imgs = box ? Array.prototype.slice.call(box.querySelectorAll("img")) : [];
+        imgs.forEach(function (el) {
+          chain = chain.then(function () { return load(el.getAttribute("src") || ""); })
+                       .then(function (im) { drawEl(im, el); });
+        });
+      } else {
+        var bg = window.__curBg;
+        chain = chain.then(function () { return bg; }).then(function (im) { cover(im); });
+        var sp = document.getElementById("sprite");
+        if (sp && sp.naturalWidth) {
+          chain = chain.then(function () { return sp; }).then(function (im) { drawEl(im, sp); });
         }
       }
-      return cv.toDataURL("image/jpeg", 0.72);
-    } catch (e) { return ""; }
+      return chain.then(function () { return cv.toDataURL("image/jpeg", 0.72); })
+                  .catch(function () { return ""; });
+    } catch (e) { return Promise.resolve(""); }
   };
 
   /* ---------- 场景切换 ---------- */

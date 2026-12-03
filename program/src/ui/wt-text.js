@@ -86,7 +86,8 @@
     const n = text.length;                       /* 1 起算的最后一个字 */
     const line = Math.floor((n - 1) / PER_LINE);
     const col = ((n - 1) % PER_LINE) + 1;
-    cur.style.left = Math.round(col * CHAR_ADV * scale) + "px";
+    /* 离最后一个字留 8px 空隙：句末没标点（或标点收得窄）时闪烁图标别贴字上 */
+    cur.style.left = Math.round((col * CHAR_ADV + 8) * scale) + "px";
     cur.style.top = Math.round((line * LINE_H + 2) * scale) + "px";
     cur.style.transform = "scale(" + scale + ")";
     cur.style.display = "block";
@@ -187,7 +188,10 @@
       if (!revealTo(el, text, i)) { stopReveal(); return; }
       if (i >= text.length) { stopReveal(); updatePageCursor(); return; }
       const ch = text.charAt(i - 1);
-      const d = SPEED_MS[sp] * (/[，。！？…、,\.!?]/.test(ch) ? 3 : 1);
+      /* 标点处要「停顿」得像原作：以前只乘 3，高速档 14ms×3=42ms 根本感觉不到
+         （用户 2026-12-03 报「句子中间完全没有停顿」）。现在乘 6 并且至少 110ms。 */
+      const _isP = /[，。！？…、,\.!?]/.test(ch);
+      const d = _isP ? Math.max(SPEED_MS[sp] * 6, 110) : SPEED_MS[sp];
       revealTimer = setTimeout(step, d);
     };
     revealTimer = setTimeout(step, SPEED_MS[sp]);
@@ -223,7 +227,8 @@
       if (i >= text.length) { typing = false; done && done(); hidePageCursor(); return; }
       const ch = text[i++];
       el.textContent += ch;
-      setTimeout(tick, "，。！？…、".includes(ch) ? base * 3 : base);
+      const _isP2 = "，。！？…、,.".includes(ch);
+      setTimeout(tick, _isP2 ? Math.max(base * 6, 110) : base);
     };
     tick();
   }

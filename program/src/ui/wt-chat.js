@@ -83,8 +83,9 @@
     if (_isNarr) {
       _speaker = "";
       _cid = "";
-    } else if (!_speaker) {
-      /* 聊天路径没有 speaker 字段：默认就是当前角色，名字牌要照常画回来 */
+    } else if (!_speaker && !(d && d.noName)) {
+      /* 聊天路径没有 speaker 字段：默认就是当前角色，名字牌要照常画回来。
+         noName（导入剧本里没写说话人的台词）不要乱挂当前角色的名字 */
       try { if (typeof CHAR_NAME !== "undefined" && CHAR_NAME) _speaker = String(CHAR_NAME); } catch (e) {}
     }
     window.__lastThinking = (d.thinking || "").trim();
@@ -177,6 +178,10 @@
       const renderNow = function () {
         if (_rendered) return;
         _rendered = true;
+        /* 导入剧本的逐句演出（背景/立绘/CG/BGM）和文字、语音同一刻应用：
+           以前在 replay.step() 里先换立绘、文字却要等语音合成完才出，看起来就是
+           「立绘先跳、文本后到」，不同步（用户 2026-12-03 报）。 */
+        try { if (d && d.fx && WA2.storyfx && WA2.storyfx.apply) WA2.storyfx.apply(d.fx); } catch (e) {}
         try {
           const _want = window.__lockOutfit ? "" : (window.__nextOutfit || "");
           /* 被「锁定场景/锁定服装」挡住时要说一声 —— 否则表现就是「场景和立绘不自动切换」，
@@ -249,7 +254,7 @@
               if (_speaker && typeof gdiRenderName === "function") {
                 _plate.style.visibility = "";
                 gdiRenderName(_speaker, _plate);
-              } else if (_isNarr) {
+              } else if (_isNarr || (d && d.noName)) {
                 _plate.textContent = "";
                 _plate.style.visibility = "hidden";
               }
@@ -292,9 +297,13 @@
          以前只按 line_type 判断，而单角色路径的 line_type 恒为 her，
          于是「（她在路灯下停了一瞬…）」这种也被合成成日语念出来。
          判据：带引号的 = 台词（要念）；不带引号的旁白 = 不念。
-         动作+台词混在一句里（"（她别过脸）「…」"）仍然要念。 */
+         动作+台词混在一句里（"（她别过脸）「…」"）仍然要念。
+         `_cid` 显式给了角色 id（导入剧本的 和纱/雪菜 台词）就按它有音色念：
+         导入剧本回放时 __voiceMap 是空的（那是多人阵容的表），以前只认当前角色，
+         于是雪菜的台词在回放里一直不出声（用户 2026-12-03 报「翻页没语音、回想里有」）。
+         真的没音色时下面的 __voiceMap[_who] === false 会挡住。 */
       var _canVoice = (_lineType === "her") && (_hasSpeech || !_isNarr) &&
-                      (!_who || _who === _ownName || (_cid && _ownId && _cid === _ownId));
+                      (!_who || _who === _ownName || (_cid && _ownId && _cid === _ownId) || !!_cid);
       /* 队列里别的角色说话：他/她有自己的音色也照样念 */
       try {
         if (!_canVoice && _who && window.__voiceMap && window.__voiceMap[_who] === true) {
@@ -311,12 +320,17 @@
             renderNow();      /* 快进：不出声，文字立刻出（renderNow 里已整句出完） */
           })
         : _canVoice
-        ? speakReply(reply, renderNow, _who).then(function () {
+        ? (_rpl && WA2.voice && WA2.voice.speakReplyChunks
+            ? WA2.voice.speakReplyChunks(reply, renderNow, _who)   /* 回放长句：按句读分段念，段间留停顿 */
+            : speakReply(reply, renderNow, _who)).then(function () {
             renderNow();      /* 没有语音 / 播失败时兜底：文字照样要出 */
           })
         : Promise.resolve().then(function () {
             renderNow();      /* 旁白 / 你的台词：先显示 */
             if (_instant) return;   /* 快进：不等阅读时间 */
+            /* 导入剧本回放：几百句长散文，逐句再按字数等（_readMs 最多 30 秒）会让
+               自动播放像卡死一样；打字动画本身就是阅读节奏，这里只留一点点停顿。 */
+            if (_rpl) return new Promise(function (res) { setTimeout(res, 500); });
             return new Promise(function (res) { setTimeout(res, _readMs); });  /* 再留阅读时间 */
           });
       // 立绘表情随情绪变，服装与场景只在模型明确标记时切换

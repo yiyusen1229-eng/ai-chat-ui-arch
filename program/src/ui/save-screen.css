@@ -147,6 +147,13 @@
   pointer-events: none; white-space: nowrap;
 }
 #saveScreen .saveSlot .sent img { height: 12px; width: auto; display: block; }
+/* 剧本回放存档的「剧情回放」标签：缩略图右上角 */
+#saveScreen .saveSlot .savetag {
+  position: absolute; right: 6px; top: 6px; height: 12px;
+  pointer-events: none;
+}
+/* 标签用解包 UI 素材（T0100 行裁出来的 menu 字图），按 12px 高显示 */
+#saveScreen .saveSlot .savetag img { height: 12px; width: auto; display: block; }
 #saveScreen .slot1 { left: 5.4px; top: 69.9px; }
 #saveScreen .slot2 { left: 5.4px; top: 129.9px; }
 #saveScreen .slot3 { left: 5.4px; top: 189.9px; }

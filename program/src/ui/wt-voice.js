@@ -93,7 +93,7 @@
     return s ? "&char=" + encodeURIComponent(s) : "";
   }
 
-  function fetchVoice(text, timeoutMs, speaker) {
+  function fetchVoice(text, timeoutMs, speaker, jaOverride) {
     if (!ttsOn) return Promise.resolve(null);
     /* 把这次真正用到的参数记下来：回想重放要原样复用，否则参数一漂就缓存未命中
        （用户报「同一句话重放还要等加载」）。 */
@@ -128,7 +128,8 @@
                 /* 实时播放也要明确带场面：后端重启后 hscene 状态是空的，
                    不带的话 H 台词会被当成普通场面降成 calm 合成（2026-11-25 用户报） */
                 "&hscene=" + ((document.body.dataset.hscene === "1") ? "1" : "0") +
-                (window.__speakJa ? "&speak_ja=" + encodeURIComponent(window.__speakJa) : ""))
+                ((jaOverride !== undefined ? jaOverride : window.__speakJa)
+                ? "&speak_ja=" + encodeURIComponent(jaOverride !== undefined ? jaOverride : window.__speakJa) : ""))
             .then(function (r) {
               if (!r.ok) throw new Error("tts " + r.status);
               try {
@@ -146,7 +147,8 @@
         }, 1500);
         return;
       }, _budget);
-      fetch("/api/tts?text=" + encodeURIComponent(text) + "&lang=" + voiceLangFor(text, speaker) + "&emotion=" + encodeURIComponent(emoFor(text)) + charQ(speaker) + "&hscene=" + ((document.body.dataset.hscene === "1") ? "1" : "0") + (window.__speakJa ? "&speak_ja=" + encodeURIComponent(window.__speakJa) : ""), ctrl ? { signal: ctrl.signal } : {})
+      fetch("/api/tts?text=" + encodeURIComponent(text) + "&lang=" + voiceLangFor(text, speaker) + "&emotion=" + encodeURIComponent(emoFor(text)) + charQ(speaker) + "&hscene=" + ((document.body.dataset.hscene === "1") ? "1" : "0") + ((jaOverride !== undefined ? jaOverride : window.__speakJa)
+            ? "&speak_ja=" + encodeURIComponent(jaOverride !== undefined ? jaOverride : window.__speakJa) : ""), ctrl ? { signal: ctrl.signal } : {})
         .then((r) => {
           if (!r.ok) throw new Error("tts " + r.status);
           /* 记下服务端真正用的缓存 key：存进 history，重开程序后重放按 key 一次命中 */
@@ -201,40 +203,165 @@
     waitTtsReady(function () { speakReply(clean, null, speaker); }, 60);
   }
 
-  /* 播放并**等它播完**再 resolve —— 自动续说靠这个避免"语音没说完就下一句"。
-     onStart：音频真正开始播放时回调一次，文字/立绘要跟它同时出，
-     不能等播完（否则就是「语音响了，字还没出」）。 */
+  /* 播放并**等它真正播完**再 resolve —— 自动播放靠这个避免"语音没说完就下一句"。
+      onStart：音频真正开始播放时回调一次，文字/立绘要跟它同时出，
+     不能等播完（否则就是「语音响了，字还没出」）。
+     以前这里监听 pause 就收尾：长句被浏览器暂停/切走时会提前 resolve，
+     自动播放就会在上一句没播完时开下一句（用户 2026-12-03 报）。
+     现在只在 ended / error / stopSpeak / 兜底超时（时长+3 秒）时收尾。 */
   function speakReply(text, onStart, speaker) {
     stopSpeak();
-    return fetchVoice(text, 0, speaker).then((a) => new Promise((resolve) => {
-      if (!a) { resolve(false); return; }
-      ttsAudio = a;
-      _voiceResolve = resolve;          /* stopSpeak 里用它收尾，别让 Promise 挂着 */
-      try { a.volume = voiceVolume(); } catch (e) {}
+    return fetchVoice(text, 0, speaker).then(function (a) {
+      return new Promise(function (resolve) {
+        if (!a) { resolve(false); return; }
+        ttsAudio = a;
+        var done = false, timer = null;
+        function fin(ok) {
+          if (done) return;
+          done = true;
+          if (timer) { clearTimeout(timer); timer = null; }
+          if (_voiceResolve === fin) _voiceResolve = null;
+          try { if (ttsAudio === a) ttsAudio = null; } catch (e) {}
+          resolve(ok);
+        }
+        _voiceResolve = fin;          /* stopSpeak 里用它收尾，别让 Promise 挂着 */
+        try { a.volume = voiceVolume(); } catch (e) {}
+        var fired = false;
+        function fire() {
+          if (fired) return;
+          fired = true;
+          try { onStart && onStart(); } catch (e) {}
+        }
+        /* 兜底：拿到时长就按「时长+3 秒」；还没拿到先给 180 秒的宽松上限 */
+        function arm(sec) {
+          if (timer) clearTimeout(timer);
+          timer = setTimeout(function () { fin(true); }, Math.max(5, sec) * 1000);
+        }
+        arm(180);
+        if (isFinite(a.duration) && a.duration > 0) arm(a.duration + 3);
+        else a.addEventListener("loadedmetadata", function () {
+          if (isFinite(a.duration) && a.duration > 0) arm(a.duration + 3);
+        }, { once: true });
+        a.addEventListener("playing", fire, { once: true });   /* 真正开始出声 */
+        a.addEventListener("ended", function () { fin(true); }, { once: true });
+        a.addEventListener("error", function () { fin(false); }, { once: true });
+        try {
+          var pr = a.play();
+          if (pr && pr.then) pr.then(fire, function () { fin(false); });
+        } catch (e) { fin(false); }
+      });
+    });
+  }
+
+  /* 长句按句读切成几段分别合成、中间留一点静音：GPT-SoVITS 对整段长句经常一口气念完，
+     逗号处没有停顿（用户 2026-12-03 报「句子中间完全没有停顿」）。
+     只给导入剧本回放用（聊天短句不切）。
+     2026-12-03 二改：用户又说「比 11 月差、没有抑扬顿挫」——切太碎会把句子语调拆散，
+     所以**短句不切**（<24 字整句合成），长句最多切 2 段（原来是 4 段）。 */
+  function splitChunks(text) {
+    var s = String(text || "").replace(/^[「『]+|[」』]+$/g, "").trim();
+    if (!s) return [];
+    if (s.length < 24) return [s];                 /* 短句：保住整句语调 */
+    var parts = [], cur = "";
+    for (var i = 0; i < s.length; i++) {
+      var ch = s.charAt(i);
+      cur += ch;
+      if ("、，,；;".indexOf(ch) >= 0) { parts.push(cur); cur = ""; }
+    }
+    if (cur) parts.push(cur);
+    var out = [];
+    parts.forEach(function (p) {
+      if (out.length && p.length < 8) out[out.length - 1] += p;   /* 太短的段并进前一段 */
+      else out.push(p);
+    });
+    while (out.length > 2) {                                      /* 最多 2 段 */
+      var bi = 0;
+      for (var k = 1; k < out.length - 1; k++) if (out[k].length < out[bi].length) bi = k;
+      out.splice(bi, 2, out[bi] + out[bi + 1]);
+    }
+    return out;
+  }
+
+  /* 按句读分段播放；每段之间停 170ms。整句 = 一段时退回 speakReply。
+     流水线：第 N 段开始播时就去合成第 N+1 段，段间不会卡出一个合成时长。
+     只给导入剧本回放用（聊天短句不切）。 */
+  function speakReplyChunks(text, onStart, speaker) {
+    var chunks = splitChunks(text);
+    if (chunks.length <= 1) return speakReply(text, onStart, speaker);
+    stopSpeak();
+    return new Promise(function (resolve) {
+      var done = false, idx = 0;
+      var audios = [];              /* 下标 → Audio / "PENDING" / null */
+      function fin(ok) {
+        if (done) return;
+        done = true;
+        if (gapTimer) { clearTimeout(gapTimer); gapTimer = null; }
+        if (chunkTimer) { clearTimeout(chunkTimer); chunkTimer = null; }
+        if (_voiceResolve === fin) _voiceResolve = null;
+        try { if (ttsAudio) ttsAudio.pause(); } catch (e) {}
+        ttsAudio = null;
+        resolve(ok);
+      }
+      _voiceResolve = fin;
       var fired = false;
-      var fire = function () {
+      function fire() {
         if (fired) return;
         fired = true;
-        _voiceResolve = null;
         try { onStart && onStart(); } catch (e) {}
-      };
-      var finish = function (ok) { fire(); resolve(ok); };
-      /* 兜底：音频时长 + 3 秒还没结束（被暂停/切走/播放器卡住）也放行 */
-      var _dur = (a.duration && isFinite(a.duration)) ? a.duration : 12;
-      setTimeout(function () { finish(true); }, (_dur + 3) * 1000);
-      a.addEventListener("playing", fire, { once: true });   /* 真正开始出声 */
-      a.addEventListener("ended", function () { finish(true); }, { once: true });
-      a.addEventListener("pause", function () { finish(true); }, { once: true });   /* stopSpeak 会 pause */
-      a.addEventListener("error", function () { finish(false); }, { once: true });
-      try {
-        var pr = a.play();
-        if (pr && pr.then) pr.then(fire, function () { finish(false); });
-      } catch (e) { finish(false); }
-    }));
+      }
+      function prefetch(k) {
+        if (done || k >= chunks.length) return;
+        if (audios[k] !== undefined) return;
+        audios[k] = "PENDING";
+        fetchVoice(chunks[k], 0, speaker, chunks[k]).then(function (a) {
+          if (done) return;
+          audios[k] = a || null;
+          if (a) { try { a.volume = voiceVolume(); } catch (e) {} }
+        }).catch(function () { if (!done) audios[k] = null; });
+      }
+      function playFrom(k) {
+        if (done) return;
+        if (k >= chunks.length) return fin(true);
+        prefetch(k);
+        prefetch(k + 1);            /* 边播边合成下一段 */
+        var a = audios[k];
+        if (a === "PENDING" || a === undefined) { setTimeout(function () { playFrom(k); }, 60); return; }
+        if (!a) return playFrom(k + 1);     /* 这一段合成失败：跳过，别把整句卡住 */
+        audios[k] = null;
+        ttsAudio = a;
+        if (chunkTimer) clearTimeout(chunkTimer);
+        function arm(sec) {
+          if (chunkTimer) clearTimeout(chunkTimer);
+          chunkTimer = setTimeout(function () {
+            try { a.pause(); } catch (e) {}
+            if (!done) playFrom(k + 1);
+          }, Math.max(5, sec) * 1000);
+        }
+        arm(120);
+        if (isFinite(a.duration) && a.duration > 0) arm(a.duration + 4);
+        else a.addEventListener("loadedmetadata", function () {
+          if (isFinite(a.duration) && a.duration > 0) arm(a.duration + 4);
+        }, { once: true });
+        a.addEventListener("playing", fire, { once: true });
+        a.addEventListener("ended", function () {
+          if (chunkTimer) { clearTimeout(chunkTimer); chunkTimer = null; }
+          if (done) return;
+          gapTimer = setTimeout(function () { if (!done) playFrom(k + 1); }, 170);
+        }, { once: true });
+        a.addEventListener("error", function () { if (!done) playFrom(k + 1); }, { once: true });
+        try {
+          var pr = a.play();
+          if (pr && pr.then) pr.then(fire, function () { if (!done) playFrom(k + 1); });
+        } catch (e) { if (!done) playFrom(k + 1); }
+      }
+      playFrom(0);
+    });
   }
   var _voiceResolve = null;
+  /* 分句播放的计时器放模块级：check_split 的「未定义引用」只认模块级声明 */
+  var chunkTimer = null, gapTimer = null;
   var _exp = {};
-  var _names = ["setEmotion", "emoFor", "_tts", "currentVoiceLang", "fetchVoice", "speakLineJa", "speakReply", "stopSpeak",
+  var _names = ["setEmotion", "emoFor", "_tts", "currentVoiceLang", "fetchVoice", "speakLineJa", "speakReply", "speakReplyChunks", "splitChunks", "stopSpeak",
                 "suspendForDevice", "resumeAfterDevice", "waitTtsReady"];
   for (var _i = 0; _i < _names.length; _i++) {
     try { var _f = eval(_names[_i]); if (typeof _f === "function") { _exp[_names[_i]] = _f; window[_names[_i]] = _f; } } catch (e) {}
@@ -242,7 +369,7 @@
   WA2.voice = _exp;
   WA2.register("voice", _exp);
   /* __export_all__ */
-  ["emoFor", "_tts", "currentVoiceLang", "fetchVoice", "speakLineJa", "speakReply", "stopSpeak", "waitTtsReady", "WA2", "_exp", "_names", "a", "clean", "ctrl", "done", "emoOf", "timer", "ttsAudio", "url"].forEach(function (n) {
+  ["emoFor", "_tts", "currentVoiceLang", "fetchVoice", "speakLineJa", "speakReply", "speakReplyChunks", "splitChunks", "stopSpeak", "waitTtsReady", "WA2", "_exp", "_names", "a", "clean", "ctrl", "done", "emoOf", "timer", "ttsAudio", "url"].forEach(function (n) {
     try { var v = eval(n); if (v !== undefined) { window[n] = v; } } catch (e) {}
   });
 })();

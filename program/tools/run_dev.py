@@ -96,10 +96,26 @@ def sync(quiet=False):
 
 
 # ------------------------------------------------------------------ 启动
-def launch():
+def _find_pack():
+    """命令行/拖拽进来的资源补丁 zip（拖到 启动程序.bat 上时 %* 会把它传进来）"""
+    argv = sys.argv[1:]
+    for i, a in enumerate(argv):
+        if a == "--asset-pack" and i + 1 < len(argv):
+            return argv[i + 1]
+    for a in argv:
+        if not a.startswith("-") and a.lower().endswith((".zip", ".wa2pack")) and os.path.isfile(a):
+            return a
+    return ""
+
+
+def launch(pack=""):
     env = os.environ.copy()
     env["WA2_ASSETS_DIR"] = os.path.join(RES, "assets")   # 界面素材直接读 res/
-    return subprocess.Popen([PY, "main.py"], cwd=ENV, env=env)
+    args = [PY, "main.py"]
+    if pack:
+        # 资源补丁：交给 main.py 启动时导入（弹窗提示后照常开窗）
+        args += ["--asset-pack", os.path.abspath(pack)]
+    return subprocess.Popen(args, cwd=ENV, env=env)
 
 
 def _stop(proc, timeout=8):
@@ -191,7 +207,10 @@ def main():
         print("  --sync-only：同步完成，不启动")
         return 0
     print("  启动程序…")
-    proc = launch()
+    pack = _find_pack()
+    if pack:
+        print("  资源补丁：%s（启动时导入）" % pack)
+    proc = launch(pack)
     try:
         if "--watch" in sys.argv:
             return watch(proc)

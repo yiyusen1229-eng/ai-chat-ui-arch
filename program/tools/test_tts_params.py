@@ -51,20 +51,21 @@ def main():
     CAPTURED.clear()
     TC.synthesize("……そ、そうだよ", "ja", emo="calm")
     q = CAPTURED.get("q") or {}
-    check("带省略号/结巴读点的短句用 cut5（要停顿）",
+    check("带结巴读点的短句用 cut5（要停顿）",
           (q.get("text_split_method") or [""])[0] == "cut5", q.get("text_split_method"))
     check("停顿句句间静音 0.28s", (q.get("fragment_interval") or [""])[0] == "0.28",
           q.get("fragment_interval"))
     check("送进模型的文本保留结巴读点", "そ、そ" in (q.get("text") or [""])[0], q.get("text"))
 
-    print("[2] 切分：有句末标点/省略号才按句切（2026-12-02 保留停顿读点后改的规则）")
+    print("[2] 切分：有句末标点/长句按句切（2026-12-03 省略号不再触发，恢复 11 月行为）")
     long_text = "まって、まだ、はなす、の、いや…っ、" * 3
     CAPTURED.clear()
     TC.synthesize(long_text, "ja", emo="H")
     q = CAPTURED.get("q") or {}
-    check("没有句末标点但有省略号的长句也用 cut5（要停）",
-          (q.get("text_split_method") or [""])[0] == "cut5",
-          (len(long_text), q.get("text_split_method")))
+    # 去读点后长度才是判定依据（这句去完读点只剩 30 多字 → cut0 整句合成，语调最自然）
+    check("去掉读点后 ≤40 字、又没有句末标点的句子用 cut0",
+          (q.get("text_split_method") or [""])[0] == "cut0",
+          (len((q.get("text") or [""])[0]), q.get("text_split_method")))
     CAPTURED.clear()
     TC.synthesize("これは、テスト。もう、いいのか。", "ja", emo="calm")
     q = CAPTURED.get("q") or {}

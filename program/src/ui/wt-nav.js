@@ -144,7 +144,17 @@
       else if (act === "sopt" || act === "vdopt") { if (window.__openOptions) window.__openOptions(); }
       /* 电子小说页底部菜单的「继续游戏」= 和主菜单那个一样开读档界面 */
       else if (act === "continue") { if (window.__openScreen) window.__openScreen("save", "load"); }
-      /* novel-item / vd-item 先只有点击音（电子小说 / Voice Drama 内容以后接） */
+      /* 列表条目：电子小说的 9 部映射到导入剧本，点一下就从头进入回放；
+         Voice Drama 的 6 篇在原包里是纯语音的 drama CD（没有文本剧本），点了给提示 */
+      else if (act === "novel-item" || act === "vd-item") {
+        var sid = window.__storyIdFor ? window.__storyIdFor(btn.dataset.story || "") : "";
+        if (sid && window.__playStory) window.__playStory(sid);
+        else if (window.__toast) {
+          window.__toast(act === "vd-item"
+            ? "这篇是原声 Voice Drama，解包里没有文本剧本"
+            : "这部还没收录（剧本没生成）", 2600);
+        }
+      }
     });
     nav.addEventListener("mouseover", function (e) {
       if (e.target.closest("button")) playSE("hover");

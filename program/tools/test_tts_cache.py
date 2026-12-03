@@ -291,8 +291,10 @@ def main():
     wordy = TC._smooth_ja("宝物、ね。……そう、呼べるのは、まだ、先の話だろ")
     check("结巴读点保留", stutter == "……そ、そうだよ", stutter)
     check("词间读点照旧去掉", wordy == "宝物ね。……そう呼べるのはまだ先の話だろ", wordy)
-    check("省略号/保留读点算停顿标记",
+    check("结巴保留读点算停顿标记",
           TC._has_pause_mark("……そ、そう") and not TC._has_pause_mark("今日はいい天気ですね"))
+    # 2026-12-03：省略号不再算停顿标记（否则 96% 带「…」的台词都会被 cut5/0.28 剁碎，语调变平）
+    check("省略号不再单独触发 cut5/0.28", not TC._has_pause_mark("そうなんだ……"))
     real_hp = TC._has_pause_mark
     TC._has_pause_mark = lambda t: False
     try:
