@@ -149,13 +149,14 @@
 #saveScreen .saveSlot .sent img { height: 12px; width: auto; display: block; }
 /* 剧本回放存档的**小说/剧本名**（2026-12-04 替换原来的「电子小说」类型标签）。
    用**原作 UI 的标题字图**（assets/menu/n0..n8.png，电子小说菜单列表同一套），
-   不再用 /api/text 字模现画。位置：时间戳右边，left 250、宽 139、右边界 389。
+   不再用 /api/text 字模现画。位置：时间戳右边，left 250；右侧留 18px 空白
+   （用户 2026-12-04 要求「跟最右端空点距离」—— 滚动条别贴着槽位右边缘裁断）。
    字图按 15px 高显示（菜单列表同尺寸，底边 26.5 正好到首句上沿，不压字）；
    放不下时由 savepages.js 的 rAF 做**无缝循环滚动**（两张同图首尾相接），
    悬停槽位才滚，离开/换页/重绘会停并复位。 */
 #saveScreen .saveSlot .storytitle {
-  position: absolute; left: 250px; top: 11.5px;
-  width: 139px; height: 15px;
+  position: absolute; left: 250px; right: 18px; top: 11.5px;
+  width: auto; height: 15px;
   overflow: hidden; pointer-events: none; white-space: nowrap;
 }
 #saveScreen .saveSlot .storytitleTrack {
