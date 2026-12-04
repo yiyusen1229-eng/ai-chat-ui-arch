@@ -42,6 +42,7 @@ sys.path.insert(0, os.path.join(ROOT, "src"))
 import datadir  # noqa: E402
 import story_bgm  # noqa: E402
 import story_cast  # noqa: E402
+import story_emotion  # noqa: E402
 import story_media  # noqa: E402
 import story_play  # noqa: E402
 import story_speakers  # noqa: E402
@@ -358,7 +359,7 @@ def build_story(wid, doc, assets):
             msg["content"] = shown
             msg["zh"] = shown
             msg["orig"] = jp
-        msg["emo"] = "calm"
+        msg["emo"] = story_emotion.DEFAULT_EMOTION   # 占位；收齐后按上下文统一标注
         fx = fx_of(ln, prev, assets)
         if pending:                   # 前面跳过行的演出叠加到这一句
             fx = dict(pending, **fx)
@@ -420,6 +421,9 @@ def build_story(wid, doc, assets):
             "miss": prev.get("miss"),
         }
         messages.append(msg)
+    # 逐句情绪：配音行（有 ja/cid）按上下文标 emo，旁白保持 calm。
+    # 不标的话 TTS 永远拿 calm 参考音频，整部作品听起来「没有感情」（用户报的问题根因）。
+    story_emotion.annotate_messages(messages)
     doc_out = {
         "id": wid,
         "source": "story_works/" + wid,

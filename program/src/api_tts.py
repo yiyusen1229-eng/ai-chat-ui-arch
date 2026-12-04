@@ -123,6 +123,9 @@ class TtsApi:
             if speak_ja:
                 speak_text = speak_ja
                 lang = "ja"
+                # 「〜」(U+301C) 会让 GPT-SoVITS 返回空音频：先换成同形的全角「～」，
+                # 否则这句直接 500、回放里就是「这句没声音」（2026-12-04 排查）。
+                speak_text = tts_client.sanitize_ja(speak_text)
                 # 不等模型加载、不等合成锁：先查缓存（重放/重开程序最常见的就是命中）。
                 # 以前缓存检查在合成锁里面 —— 只要有一句在合成（动辄 10 秒），
                 # 其它已经缓存好的句子也只能排队等，表现就是“点哪句都要等”。
@@ -134,10 +137,18 @@ class TtsApi:
                     return self._send_wav(_probe, tts_client.last_cache_key())
             if NO_MODELS:
                 return self._json({"error": "安全模式: 未加载语音模型"}, 503)
-            if not tts_client.start():
-                # 语音还在预热: 立刻返回, 前端只显示文字
-                applog.log("语音未就绪: %s" % tts_client.status(), "WARN")
-                return self._json({"error": "语音未就绪"}, 503)
+            if not tts_client.ready_for(speak_char):
+                # 共享进程和这个角色的常驻进程都还没就绪
+                if speak_ja:
+                    # 剧本回放路径：常驻进程（池）可能正在后台加载。别在这一句上等
+                    # 30~60 秒，否则前端超时、整段没声音 —— 先只显示文字，下一句通常就好了。
+                    applog.log("语音进程加载中：%s 这句先只显示文字"
+                               % (speak_char or "当前角色"), "TTS")
+                    return self._json({"error": "语音加载中"}, 503)
+                if not tts_client.start():
+                    # 聊天路径：还是等共享进程加载（第一句慢，但能出声）
+                    applog.log("语音未就绪: %s" % tts_client.status(), "WARN")
+                    return self._json({"error": "语音未就绪"}, 503)
             if not speak_ja and lang == "ja":
                 ja = translate_ja(text)
                 if ja:
@@ -147,6 +158,7 @@ class TtsApi:
                     lang = "zh"          # 翻译失败就退回中文
             if lang == "ja":
                 speak_text = tts_client.normalize_ja_names(speak_text)
+                speak_text = tts_client.sanitize_ja(speak_text)
             applog.log("TTS 准备: lang=%s emo=%s 角色=%s 文本=%s (翻译耗时 %.1fs)"
                        % (lang, emotion, speak_char or "(当前)", speak_text[:24], time.time() - t_t0), "TTS")
             t_s0 = time.time()

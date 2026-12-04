@@ -9,6 +9,59 @@
   var ttsAudio = null;
   function _tts(v) { if (v !== undefined) ttsAudio = v; return ttsAudio; }
 
+  /* ---------- 播放代次 / 请求去重 ----------
+     「上一句没说完下一句就开始」的根因（2026-12-04 修）：
+     fetchVoice 是异步的，A 句请求发出去后服务端要合成几秒；用户已经点到 B 句时，
+     stopSpeak 只能停「已经拿到的 audio」，A 的请求晚一秒回来仍会 new Audio + play ——
+     于是 A、B 两句一起响。现在每次 stopSpeak/换句都 ++_speechGen，
+     异步回来的结果 gen 对不上就直接丢弃（不播）。
+     同一条 URL 同时只发一次请求（预取和正式播放共用），避免重复合成。 */
+  var _speechGen = 0;
+  var _playCtrls = [];          /* 正在进行的「要播」请求，停的时候 abort */
+  var _blobCache = {};          /* url -> {p: Promise<Blob>, at: ms}，同一条音频不重复合成 */
+  var _BLOB_TTL = 180000, _BLOB_MAX = 40;
+
+  function _cacheGet(url) {
+    var c = _blobCache[url];
+    if (c && (Date.now() - c.at) < _BLOB_TTL) return c.p;
+    if (c) delete _blobCache[url];
+    return null;
+  }
+
+  function _cacheSet(url, p) {
+    _blobCache[url] = { p: p, at: Date.now() };
+    var ks = Object.keys(_blobCache);
+    if (ks.length > _BLOB_MAX) {
+      for (var i = 0; i <= ks.length - _BLOB_MAX; i++) delete _blobCache[ks[i]];
+    }
+    return p;
+  }
+
+  function _cacheDel(url) { try { delete _blobCache[url]; } catch (e) {} }
+
+  function _fetchBlob(url, ctrl) {
+    return fetch(url, ctrl ? { signal: ctrl.signal } : {})
+      .then(function (r) {
+        if (!r.ok) throw new Error("tts " + r.status);
+        var key = "";
+        try { key = r.headers.get("X-TTS-Cache-Key") || ""; } catch (e) {}
+        return r.blob().then(function (blob) { return { blob: blob, key: key, url: url }; });
+      });
+  }
+
+  function _makeAudio(blob) {
+    var u = URL.createObjectURL(blob);
+    var a = new Audio(u);
+    a.onended = function () { try { URL.revokeObjectURL(u); } catch (e) {} };
+    return a;
+  }
+
+  function _abortPlayCtrls() {
+    var list = _playCtrls.slice();
+    _playCtrls.length = 0;
+    list.forEach(function (c) { try { c.abort(); } catch (e) {} });
+  }
+
   function currentVoiceLang() {
     // 每次都用最新设置（菜单切换后立即生效）
     try {
@@ -25,6 +78,8 @@
   }
 
   function stopSpeak() {
+    _speechGen++;                 /* 之前发出去的合成请求全部作废（回来也不播） */
+    _abortPlayCtrls();
     try { if (_voiceResolve) { _voiceResolve(false); _voiceResolve = null; } } catch (e) {}
     if (ttsAudio) { try { ttsAudio.pause(); } catch (e) {} ttsAudio = null; }
     _devState = null;
@@ -95,88 +150,100 @@
 
   function fetchVoice(text, timeoutMs, speaker, jaOverride) {
     if (!ttsOn) return Promise.resolve(null);
+    var _lang = voiceLangFor(text, speaker);
+    var _emo = emoFor(text);
     /* 把这次真正用到的参数记下来：回想重放要原样复用，否则参数一漂就缓存未命中
        （用户报「同一句话重放还要等加载」）。 */
-    try {
-      window.__lastVoiceReq = {
-        t: text,
-        l: voiceLangFor(text, speaker),
-        e: emoFor(text),
-        c: speaker || ""
-      };
-    } catch (e) {}
-    return new Promise((resolve) => {
-      const ctrl = (typeof AbortController !== "undefined") ? new AbortController() : null;
-      let done = false;
-      /* 超时要随文本长度放宽：长句合成实测要 17~20 秒，固定 15 秒会把整句丢掉
-         （表现就是「出字没出音」，稍后重播反而是好的 —— 服务端已经合成并缓存了）。 */
-      const _budget = (timeoutMs && timeoutMs > 0)
-        ? timeoutMs
-        : Math.min(60000, 20000 + (text || "").length * 500);
-      const timer = setTimeout(() => {
-        if (done) return;
-        done = true;
-        if (ctrl) { try { ctrl.abort(); } catch (e) {} }
-        console.warn("[voice] 等待超时（%dms），重试一次：", _budget, text && text.slice(0, 20));
-        /* 超时后服务端往往还在合成（实测长句 17~20 秒）。再请求一次：
-           它会排在合成锁后面，等前一次写进缓存后立刻命中 —— 通常这一下就有声了。 */
-        setTimeout(function () {
-          if (done) return;
-          done = true;
-          fetch("/api/tts?text=" + encodeURIComponent(text) + "&lang=" + voiceLangFor(text, speaker) +
-                "&emotion=" + encodeURIComponent(emoFor(text)) + charQ(speaker) +
-                /* 实时播放也要明确带场面：后端重启后 hscene 状态是空的，
-                   不带的话 H 台词会被当成普通场面降成 calm 合成（2026-11-25 用户报） */
-                "&hscene=" + ((document.body.dataset.hscene === "1") ? "1" : "0") +
-                ((jaOverride !== undefined ? jaOverride : window.__speakJa)
-                ? "&speak_ja=" + encodeURIComponent(jaOverride !== undefined ? jaOverride : window.__speakJa) : ""))
-            .then(function (r) {
-              if (!r.ok) throw new Error("tts " + r.status);
-              try {
-                var _k2 = r.headers.get("X-TTS-Cache-Key");
-                if (_k2 && window.__lastVoiceReq) window.__lastVoiceReq.key = _k2;
-              } catch (e) {}
-              return r.blob();
-            })
-            .then(function (blob) {              const u = URL.createObjectURL(blob);
-              const a = new Audio(u);
-              a.onended = function () { URL.revokeObjectURL(u); };
-              resolve(a);
-            })
-            .catch(function () { resolve(null); });
-        }, 1500);
-        return;
-      }, _budget);
-      fetch("/api/tts?text=" + encodeURIComponent(text) + "&lang=" + voiceLangFor(text, speaker) + "&emotion=" + encodeURIComponent(emoFor(text)) + charQ(speaker) + "&hscene=" + ((document.body.dataset.hscene === "1") ? "1" : "0") + ((jaOverride !== undefined ? jaOverride : window.__speakJa)
-            ? "&speak_ja=" + encodeURIComponent(jaOverride !== undefined ? jaOverride : window.__speakJa) : ""), ctrl ? { signal: ctrl.signal } : {})
-        .then((r) => {
-          if (!r.ok) throw new Error("tts " + r.status);
-          /* 记下服务端真正用的缓存 key：存进 history，重开程序后重放按 key 一次命中 */
-          try {
-            var _k = r.headers.get("X-TTS-Cache-Key");
-            if (_k && window.__lastVoiceReq) window.__lastVoiceReq.key = _k;
-          } catch (e) {}
-          return r.blob();
-        })
-        .then((blob) => {
-          if (done) return;
-          done = true; clearTimeout(timer);
-          const url = URL.createObjectURL(blob);
-          const a = new Audio(url);
-          a.onended = () => { URL.revokeObjectURL(url); };
-          resolve(a);
-        })
-        .catch(() => {
-          if (done) return;
-          done = true; clearTimeout(timer);
-          /* 语音服务没起来时别静默失败：提示一次（同一局里不反复弹） */
-          if (!window.__voiceWarned) {
-            window.__voiceWarned = true;
-          if (window.__saveHint) window.__saveHint("语音暂时不可用，先显示文字");
+    var _req = { t: text, l: _lang, e: _emo, c: speaker || "" };
+    try { window.__lastVoiceReq = _req; } catch (e) {}
+    var _url = "/api/tts?text=" + encodeURIComponent(text) + "&lang=" + _lang +
+               "&emotion=" + encodeURIComponent(_emo) + charQ(speaker) +
+               /* 实时播放也要明确带场面：后端重启后 hscene 状态是空的，
+                  不带的话 H 台词会被当成普通场面降成 calm 合成（2026-11-25 用户报） */
+               "&hscene=" + ((document.body.dataset.hscene === "1") ? "1" : "0") +
+               ((jaOverride !== undefined ? jaOverride : window.__speakJa)
+                ? "&speak_ja=" + encodeURIComponent(jaOverride !== undefined ? jaOverride : window.__speakJa) : "");
+    var gen = _speechGen;
+    return new Promise(function (resolve) {
+      var tries = 0, finished = false, timer = null, retrying = false;
+      function finish(a) {
+        if (finished) return;
+        finished = true;
+        if (timer) { clearTimeout(timer); timer = null; }
+        resolve(a);
+      }
+      function go() {
+        retrying = false;
+        if (gen !== _speechGen) return finish(null);   /* 已经换句：这个请求作废 */
+        /* 超时预算：稳态 1~3 秒一句，但服务端排队/冷启动时要等；别无限等 */
+        var budget = (tries > 0) ? 45000
+          : (timeoutMs && timeoutMs > 0) ? timeoutMs
+          : Math.min(30000, 8000 + (text || "").length * 400);
+        var shared = _cacheGet(_url);
+        var ctrl = null, p;
+        if (shared) {
+          p = shared;                                  /* 预取/上一次已发出：共用，不重复合成 */
+        } else {
+          ctrl = (typeof AbortController !== "undefined") ? new AbortController() : null;
+          if (ctrl) _playCtrls.push(ctrl);
+          p = _cacheSet(_url, _fetchBlob(_url, ctrl));
+        }
+        timer = setTimeout(function () {
+          timer = null;
+          if (ctrl) { try { ctrl.abort(); } catch (e) {} }
+          if (gen !== _speechGen) return finish(null);
+          if (tries === 0) {
+            /* 第一次超时：服务端多半还在合成（长句 10~20 秒）。再请求一次，
+               它会排在合成锁后面，等前一次写进缓存后立刻命中 —— 通常这一下就有声了。
+               （旧代码这里 done 已经置 true，于是重试分支永远进不去 —— 白写了。） */
+            tries = 1;
+            retrying = true;
+            _cacheDel(_url);
+            console.warn("[voice] 合成超时，重试一次：", (text || "").slice(0, 20));
+            setTimeout(go, 700);
+            return;
           }
-          resolve(null);
+          finish(null);
+        }, budget);
+        p.then(function (rec) {
+          if (ctrl) { var _i = _playCtrls.indexOf(ctrl); if (_i >= 0) _playCtrls.splice(_i, 1); }
+          if (timer) { clearTimeout(timer); timer = null; }
+          if (!rec || !rec.blob) return finish(null);
+          if (gen !== _speechGen) return finish(null);   /* 旧句的音频：丢弃，绝不播 */
+          if (rec.key) { try { _req.key = rec.key; } catch (e) {} }
+          var a = _makeAudio(rec.blob);
+          try { a.volume = voiceVolume(); } catch (e) {}
+          finish(a);
+        }, function () {
+          if (ctrl) { var _j = _playCtrls.indexOf(ctrl); if (_j >= 0) _playCtrls.splice(_j, 1); }
+          if (retrying) return;                          /* 超时重试进行中，别把 Promise 提前结掉 */
+          if (timer) { clearTimeout(timer); timer = null; }
+          if (gen !== _speechGen) { _cacheDel(_url); return finish(null); }
+          _cacheDel(_url);                               /* 失败的不留在缓存里，下一次可以重试 */
+          finish(null);
         });
+      }
+      go();
+    }).then(function (a) {
+      /* 请求失败时别静默：语音服务没起来提示一次（同一局里不反复弹） */
+      if (!a && !window.__voiceWarned) {
+        window.__voiceWarned = true;
+        if (window.__saveHint) window.__saveHint("语音暂时不可用，先显示文字");
+      }
+      return a;
     });
+  }
+
+  /* 语音预热出口（wt-replay 用）：只把音频合成进浏览器缓存，不播放。
+     和 fetchVoice 共用同一个 URL 缓存 —— 预取和正式播放不会重复请求、重复合成。 */
+  function prefetchUrl(url) {
+    if (!url) return Promise.resolve(null);
+    var shared = _cacheGet(url);
+    if (shared) return shared;
+    var p = _cacheSet(url, _fetchBlob(url));
+    /* 预取失败（网络/服务 5xx）：把失败的 Promise 从缓存里摘掉，别让正式播放拿到它 */
+    p.catch(function () { _cacheDel(url); });
+    return p;
   }
 
 
@@ -361,7 +428,7 @@
   /* 分句播放的计时器放模块级：check_split 的「未定义引用」只认模块级声明 */
   var chunkTimer = null, gapTimer = null;
   var _exp = {};
-  var _names = ["setEmotion", "emoFor", "_tts", "currentVoiceLang", "fetchVoice", "speakLineJa", "speakReply", "speakReplyChunks", "splitChunks", "stopSpeak",
+  var _names = ["setEmotion", "emoFor", "_tts", "currentVoiceLang", "fetchVoice", "prefetchUrl", "speakLineJa", "speakReply", "speakReplyChunks", "splitChunks", "stopSpeak",
                 "suspendForDevice", "resumeAfterDevice", "waitTtsReady"];
   for (var _i = 0; _i < _names.length; _i++) {
     try { var _f = eval(_names[_i]); if (typeof _f === "function") { _exp[_names[_i]] = _f; window[_names[_i]] = _f; } } catch (e) {}
@@ -369,7 +436,7 @@
   WA2.voice = _exp;
   WA2.register("voice", _exp);
   /* __export_all__ */
-  ["emoFor", "_tts", "currentVoiceLang", "fetchVoice", "speakLineJa", "speakReply", "speakReplyChunks", "splitChunks", "stopSpeak", "waitTtsReady", "WA2", "_exp", "_names", "a", "clean", "ctrl", "done", "emoOf", "timer", "ttsAudio", "url"].forEach(function (n) {
+  ["emoFor", "_tts", "currentVoiceLang", "fetchVoice", "prefetchUrl", "speakLineJa", "speakReply", "speakReplyChunks", "splitChunks", "stopSpeak", "waitTtsReady", "WA2", "_exp", "_names", "a", "clean", "ctrl", "done", "emoOf", "timer", "ttsAudio", "url"].forEach(function (n) {
     try { var v = eval(n); if (v !== undefined) { window[n] = v; } } catch (e) {}
   });
 })();

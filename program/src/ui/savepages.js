@@ -51,9 +51,96 @@
     return h;
   }
 
-  /* 槽位里的缩略图 / 时间戳 / 首句（有数据才有） */
+  /* ---------- 剧本名（槽位右上角）：与时间戳同字号，太长时悬停跑马灯 ----------
+     用户 2026-12-04 要求：存档槽不再显示「电子小说」类型标签，改显示小说/剧本名；
+     位置在时间戳右边同一行（槽位 395x60 内 left 250、top 11.5、右边界 389）。
+     字模和首句同源（/api/text?plain=1），按 10.382px 高显示，和 .date 一样大。 */
+  var TITLE_H = 10.382;      // 与 .date 字高一致（见 save-screen.css）
+  var TITLE_W = 139;         // 容器宽（250 → 389）；界面隐藏时 clientWidth 为 0，用它兜底
+  var MQ_SPEED = 22;         // 跑马灯速度 px/s（20~25，慢一点看得清）
+  var MQ_HOLD = 600;         // 滚到末尾停留 600ms
+  var MQ_BACK = 420;         // 回位用时
+  var MQ_GAP = 260;          // 一轮结束到下一轮开始的间隔
+
+  /* 标题图的显示宽（**CSS px**，和容器 clientWidth 同一坐标）。
+     舞台 #stage 被 fitStage() 用 scale(sx,sy) 缩过，getBoundingClientRect 是屏幕像素，
+     所以要按「容器 rect 宽 / 容器 clientWidth」把 X 方向缩放除掉再比，否则差几像素的
+     短标题会被误判成放不下。界面没显示（rect=0）时按 PNG 固有比例换算。 */
+  function titleImgWidth(box) {
+    var im = box && box.querySelector("img");
+    if (!im) return 0;
+    var r = im.getBoundingClientRect();
+    if (r.width > 0) {
+      var br = box.getBoundingClientRect();
+      var cw = box.clientWidth;
+      var sx = (br.width > 0 && cw > 0) ? (br.width / cw) : 1;
+      return r.width / sx;
+    }
+    if (im.naturalWidth && im.naturalHeight) return im.naturalWidth * (TITLE_H / im.naturalHeight);
+    return 0;
+  }
+
+  /* 放得下 → 静止显示、不加渐隐；放不下 → 加 .clip（右端渐隐，默认只露开头） */
+  function syncTitleOverflow(el) {
+    var box = el.querySelector(".storytitle");
+    if (!box) return;
+    var cw = box.clientWidth || TITLE_W;
+    var iw = titleImgWidth(box);
+    if (!iw) return;                       // 图还没 load：等 load 回调再量
+    var over = iw > cw + 0.5;
+    box.classList.toggle("clip", over);
+    if (!over) stopMarquee(el);            // 短名不需要跑马灯
+  }
+
+  /* 停掉跑马灯并复位（离开槽位 / 换页 / 重绘 / 换标题时都要调） */
+  function stopMarquee(el) {
+    if (!el) return;
+    if (el._mqRaf) { cancelAnimationFrame(el._mqRaf); el._mqRaf = 0; }
+    el._mqOn = false;
+    el.classList.remove("marquee");
+    var box = el.querySelector(".storytitle");
+    var im = box && box.querySelector("img");
+    if (im) im.style.transform = "";
+  }
+
+  /* 跑马灯：整行从当前位置匀速左移到「末尾对齐容器右边」→ 停 0.6s → 平滑回位 → 循环 */
+  function startMarquee(el) {
+    if (!el) return;
+    stopMarquee(el);
+    var box = el.querySelector(".storytitle");
+    var im = box && box.querySelector("img");
+    if (!im) return;
+    var cw = box.clientWidth;
+    var iw = titleImgWidth(box);
+    if (!cw || !iw || iw <= cw + 0.5) return;   // 放得下：静止
+    var dist = cw - iw;                        // 负数：整体左移，末尾贴住容器右边
+    var fwd = Math.max(1, Math.abs(dist) / MQ_SPEED * 1000);
+    var cycle = fwd + MQ_HOLD + MQ_BACK + MQ_GAP;
+    el._mqOn = true;
+    el.classList.add("marquee");
+    var t0 = 0;
+    function frame(now) {
+      if (!el._mqOn || !el.isConnected) return;
+      if (!box.clientWidth) { stopMarquee(el); return; }   // 界面被关掉/槽位隐藏：停并复位
+      if (!t0) t0 = now;
+      var t = (now - t0) % cycle, x = 0;
+      if (t < fwd) {
+        x = dist * (t / fwd);                              // 匀速向左滚
+      } else if (t < fwd + MQ_HOLD) {
+        x = dist;                                          // 末尾停留
+      } else if (t < fwd + MQ_HOLD + MQ_BACK) {
+        var u = (t - fwd - MQ_HOLD) / MQ_BACK;
+        x = dist * (1 - u * u);                            // 平滑回位
+      }
+      im.style.transform = "translateX(" + x.toFixed(2) + "px)";
+      el._mqRaf = requestAnimationFrame(frame);
+    }
+    el._mqRaf = requestAnimationFrame(frame);
+  }
+
+  /* 槽位里的缩略图 / 时间戳 / 首句 / 剧本名（有数据才有） */
   function fillContent(el, d) {
-    var parts = ["thumb", "date", "sent", "savetag"];
+    var parts = ["thumb", "date", "sent", "storytitle"];
     if (!d) {
       parts.forEach(function (k) {
         var n = el.querySelector("." + k);
@@ -93,21 +180,36 @@
         ? '<img src="/api/text?text=' + encodeURIComponent(txt) + '&plain=1" alt="">'
         : "";
     }
-    /* 剧本回放存档：右上角挂内容类型标签（电子小说 / Voice Drama）。
-       用**解包 UI 素材**（T0100 那两行烤出来的菜单字图，assets/menu/*.png），
-       不要用 /api/text 的字模现画 —— 字模字体和原作 UI 不一致（用户 2026-12-03 要求）。 */
-    var tag = el.querySelector(".savetag");
-    var wantTag = !!(d.story && d.story.id);
-    if (wantTag) {
-      if (!tag) { tag = document.createElement("div"); tag.className = "savetag"; el.appendChild(tag); }
-      var _kind = (d.story.kind === "vd") ? "vd" : "novel";
-      if (tag.getAttribute("data-k") !== _kind) {
-        tag.setAttribute("data-k", _kind);
-        tag.innerHTML = '<img src="assets/menu/' +
-          (_kind === "vd" ? "voice" : "novel") + '.png" alt="">';
+    /* 剧本回放存档：右上角显示小说/剧本名（用户 2026-12-04 明确不要再显示
+       「电子小说」类型标签）。用 /api/text 补丁字模渲染，和首句同一字体来源。
+       旧剧本存档没有 title 时宁可不显示，也不退回类型标签。 */
+    var ti = el.querySelector(".storytitle");
+    var ttl = (d.story && d.story.id) ? String(d.story.title || "").replace(/\s+/g, " ").trim() : "";
+    if (ttl) {
+      if (!ti) {
+        ti = document.createElement("div");
+        ti.className = "storytitle";
+        el.appendChild(ti);
       }
-    } else if (tag) {
-      tag.remove();
+      /* 裁断参数：默认 per_line=20 会把长标题折成两行、缩到 10px 高后字反而更小，
+         单行跑马灯也没法滚 —— 传大 per_line/max_width 强制烤成单行（同一套字模）。 */
+      var tsrc = "/api/text?text=" + encodeURIComponent(ttl) +
+                 "&plain=1&chars_per_line=160&max_width=8000";
+      if (ti.getAttribute("data-src") !== tsrc) {
+        stopMarquee(el);
+        ti.setAttribute("data-src", tsrc);
+        ti.innerHTML = '<img src="' + tsrc + '" alt="">';
+        var tim = ti.querySelector("img");
+        if (tim) {
+          tim.addEventListener("load", function () { syncTitleOverflow(el); });
+          if (tim.complete) syncTitleOverflow(el);
+        }
+      } else {
+        syncTitleOverflow(el);
+      }
+    } else if (ti) {
+      stopMarquee(el);
+      ti.remove();
     }
   }
 
@@ -131,7 +233,9 @@
       if (n.innerHTML !== html) n.innerHTML = html;
       var shift = (html.match(/<img/g) || []).length - 2;
       n.style.transform = shift > 0 ? "translateX(-" + (shift * NUM_CELL) + "px)" : "";
-      /* 缩略图 / 时间戳 / 首句 */
+      /* 换页/列表重绘：先把跑马灯停掉并复位，避免动画停在旧位置 */
+      stopMarquee(el);
+      /* 缩略图 / 时间戳 / 首句 / 剧本名 */
       fillContent(el, d);
     });
   }
@@ -411,6 +515,27 @@
     }
   }
 
+  /* 悬停槽位时跑马灯播放完整剧本名（界面里槽位没有 .focus/.selected 之类的
+     键盘选中态，所以只用 :hover 语义 + JS 的 .marquee 状态类驱动 rAF）。
+     用事件委托：槽位元素在翻页时不会重建，绑一次就够。 */
+  function wireMarquee(sc) {
+    if (!sc || sc.dataset.mqWired) return;
+    sc.dataset.mqWired = "1";
+    sc.addEventListener("mouseover", function (e) {
+      var el = e.target && e.target.closest ? e.target.closest(".saveSlot") : null;
+      if (!el) return;
+      /* 槽位内部节点之间移动不算「重新进入」，别把动画重启 */
+      if (e.relatedTarget && el.contains(e.relatedTarget)) return;
+      startMarquee(el);
+    });
+    sc.addEventListener("mouseout", function (e) {
+      var el = e.target && e.target.closest ? e.target.closest(".saveSlot") : null;
+      if (!el) return;
+      if (e.relatedTarget && el.contains(e.relatedTarget)) return;
+      stopMarquee(el);
+    });
+  }
+
   function wireSlots() {
     var sc = document.getElementById("saveScreen");
     /* 只绑一次：__openScreen 每次打开都会调到这里，重复绑定会让一次点击
@@ -419,6 +544,7 @@
       sc.dataset.wired = "1";
       sc.addEventListener("click", onSlotClick);
     }
+    wireMarquee(sc);
     wireConfirm();
   }
 

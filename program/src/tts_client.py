@@ -838,7 +838,9 @@ def state():
         "active_gpt": os.path.basename(m.get("gpt") or GPT_W),
         "active_sovits": os.path.basename(m.get("sovits") or SOVITS_W),
         "refs_owner": os.path.basename(os.path.dirname(refs_dir() or "")),
-        "pool": {k: {"port": v.get("port"), "ready": bool(v.get("ready"))} for k, v in _SERVERS.items()},
+        "pool": {k: {"port": v.get("port"), "ready": bool(v.get("ready")),
+                     "starting": bool(v.get("starting")), "adopted": bool(v.get("adopted"))}
+                 for k, v in _SERVERS.items()},
         "last_ref": os.path.basename(_last_ref or ""),
         "last_ref_dir": os.path.basename(os.path.dirname(_last_ref or "")),
         "ready": bool(_ready),
@@ -908,6 +910,8 @@ def _child_env():
 # 每个角色一个常驻进程：端口 9881 起，各自加载自己的权重，互不干扰。
 _SERVERS = {}            # dirname -> {"port": int, "proc": Popen|None, "ready": bool, "key": str}
 _POOL_BASE_PORT = 9882
+_POOL_MAX = 4            # 最多同时几个角色常驻进程（16G 显存实测 3~4 个就满了）
+_POOL_SCAN = 16          # 扫描/清理的端口范围：9882 ~ 9897
 # 踩过：这里原来写 9881，和 T_PORT（翻译服务）撞端口 —— 每个角色的语音进程
 # 都绑不上，请求打到翻译服务上失败，于是永远退回共享进程切权重（3~7 秒），
 # 回想重放看起来就像「重新加载」。端口要避开 PORT(9880) 和 T_PORT(9881)。
@@ -931,25 +935,201 @@ def _char_key(cid):
     return os.path.basename(_active_dir() or "")
 
 
+def _pool_log(msg):
+    try:
+        import applog
+        applog.log(msg, "TTS")
+    except Exception:
+        pass
+
+
+def _pool_cfg_path(port):
+    return os.path.join(GSV, "GPT_SoVITS", "configs", "tts_infer_%d.yaml" % port)
+
+
+def _pool_cfg_weights(port):
+    """读某个端口对应的池配置里的 custom 权重，返回 (gpt, sovits)。
+
+    yaml 里的路径是「带 \\uXXXX 转义的双引号字符串 + 反斜杠折行」，
+    所以先去掉折行再按 JSON 字符串解转义（和当初写进去的格式对应）。
+    """
+    try:
+        txt = io.open(_pool_cfg_path(port), encoding="utf-8").read()
+    except Exception:
+        return ("", "")
+    m = re.search(r"(?ms)^custom:\s*\n(.*?)(?=^\S|\Z)", txt)
+    seg = m.group(1) if m else ""
+    # YAML 折行：反斜杠换行 + 下一行缩进都要去掉，否则路径中间会多出几个空格
+    # （踩过：`DSH工作产生文    件` → 权重路径对不上 → 池进程永远无法复用）
+    seg = re.sub(r"\\[ \t]*\r?\n[ \t]*", "", seg)
+    def _grab(key):
+        mm = re.search(key + r':\s*"((?:[^"\\]|\\.)*)"', seg)
+        if not mm:
+            return ""
+        raw = mm.group(1)
+        try:
+            return json.loads('"' + raw + '"')
+        except Exception:
+            return raw
+    return (_grab("t2s_weights_path"), _grab("vits_weights_path"))
+
+
+def _norm_winpath(p):
+    try:
+        return os.path.normcase(os.path.abspath(str(p or "").replace("/", "\\")))
+    except Exception:
+        return ""
+
+
+def _pid_on_port(port):
+    """从 netstat 查监听某端口的进程；查不到返回 0（Windows only）"""
+    if os.name != "nt" or not port:
+        return 0
+    try:
+        out = subprocess.check_output(["netstat", "-ano", "-p", "tcp"],
+                                      stderr=subprocess.DEVNULL).decode("mbcs", "ignore")
+        pat = re.compile(r":%d\s+\S+\s+LISTENING\s+(\d+)" % int(port), re.I)
+        for ln in out.splitlines():
+            m = pat.search(ln)
+            if m:
+                return int(m.group(1))
+    except Exception:
+        pass
+    return 0
+
+
+def _kill_pid(pid):
+    if not pid or pid == os.getpid():
+        return False
+    try:
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/PID", str(pid), "/F"],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                           timeout=10)
+        else:
+            os.kill(pid, 9)
+        return True
+    except Exception:
+        return False
+
+
+def _kill_stale_pools():
+    """清理上次崩溃遗留的角色常驻进程（只在「本次要新起共享进程」时调用）。
+
+    为什么要清：端口池进程是子进程，正常退出由 stop() 收掉；进程被杀/崩溃时
+    它们会变成孤儿一直占着显存。实测累积 4~5 个之后 16G 卡只剩 1~2G，
+    合成从 1~3 秒掉到 10~20 秒，还经常返回空音频（用户报的「很多语句没声音」）。
+    只杀「端口在池范围内 + 有我们自己写出的 tts_infer_<port>.yaml」的进程。
+    """
+    killed = []
+    for port in range(_POOL_BASE_PORT, _POOL_BASE_PORT + _POOL_SCAN):
+        cfg = _pool_cfg_path(port)
+        if not os.path.exists(cfg):
+            continue
+        if _port_taken(port, timeout=0.4):
+            pid = _pid_on_port(port)
+            if pid and _kill_pid(pid):
+                killed.append(pid)
+            time.sleep(0.4)
+        # 进程没了，配置文件也一起删：留着会让端口分配以为「这个端口还有主」
+        # （实测残留 15 个 yaml 后新进程被挤到 9897，每次启动都往后跑）
+        try:
+            os.remove(cfg)
+        except OSError:
+            pass
+    if killed:
+        _pool_log("语音进程池：清理上次残留的进程 %d 个（%s）"
+                  % (len(killed), ",".join(str(x) for x in killed)))
+        time.sleep(1.5)
+    return len(killed)
+
+
+def _adopt_existing_pool(key):
+    """复用上一次运行/另一个实例已经拉起的同角色进程（权重对得上才算）。
+
+    没有这一步时：进程崩溃后重开程序，池里 9882/9883 还活着，新进程却又从
+    9884 起新的 —— 越开越多，最后把显存吃光。现在按配置文件里的权重反查。
+    """
+    want = _character_tts_for(key)
+    if not want:
+        return 0
+    wg = _norm_winpath(want.get("gpt"))
+    ws = _norm_winpath(want.get("sovits"))
+    if not wg or not ws:
+        return 0
+    used = {e.get("port") for e in _SERVERS.values()}
+    for port in range(_POOL_BASE_PORT, _POOL_BASE_PORT + _POOL_SCAN):
+        if port in used or not os.path.exists(_pool_cfg_path(port)):
+            continue
+        g, s = _pool_cfg_weights(port)
+        if _norm_winpath(g) != wg or _norm_winpath(s) != ws:
+            continue
+        if not _port_taken(port, timeout=0.4) or not _http_ok_port(port, timeout=2.0):
+            continue
+        _SERVERS[key] = {"port": port, "proc": None, "ready": True,
+                         "key": key, "adopted": True}
+        _pool_log("语音进程池：复用已在运行的 %s 进程（端口 %d）" % (key, port))
+        return port
+    return 0
+
+
+def _watch_pool(key, port, proc):
+    """后台等池进程真正能干活：不阻塞播放请求（以前在合成锁里等 120 秒）。"""
+    t0 = time.time()
+    while time.time() - t0 < READY_TIMEOUT_S:
+        ent = _SERVERS.get(key)
+        if not ent or ent.get("port") != port:
+            return
+        if proc is not None and proc.poll() is not None:
+            _SERVERS.pop(key, None)
+            _pool_log("语音进程池：%s 的进程启动失败（退出码 %s）" % (key, proc.returncode))
+            return
+        if _http_ok_port(port, timeout=1.5):
+            ent["ready"] = True
+            ent.pop("starting", None)
+            _pool_log("语音进程池：%s 就绪（端口 %d）" % (key, port))
+            return
+        time.sleep(0.8)
+    ent = _SERVERS.get(key)
+    if ent and ent.get("port") == port:
+        ent["bad"] = True
+        _pool_log("语音进程池：%s 启动超时，改用共享进程" % key)
+
+
 def _server_for(cid):
-    """拿到（必要时拉起）这个角色的进程，返回端口；失败返回 0"""
+    """拿到这个角色的常驻进程端口；**没就绪就返回 0**（本次先走共享进程）。
+
+    2026-12-04：以前这里会阻塞到进程加载完（最多 120 秒），而且是在合成锁里等 ——
+    进电子小说第一句时，后面所有语音请求都排队，前端 20 秒超时 → 整段没声音。
+    现在改成后台加载 + 返回 0，播放请求先落到共享进程（切一次权重 3~7 秒），
+    等池进程好了再用（稳态 1~3 秒一句）。
+    """
     if not _pool_enabled():
         return 0
     key = _char_key(cid)
     if not key:
         return 0
     ent = _SERVERS.get(key)
-    if ent and ent.get("bad"):
-        return 0            # 之前失败过：不再尝试，交给共享进程
-    if ent and ent.get("ready"):
-        return ent["port"]
-    # 分配端口：避开自己登记过的，也避开**已经被占**的（上次崩溃留下的孤儿进程
-    # 会一直 listen，TCP 能连、请求却失败 —— 之前就因此把「和纱」的进程判成不可用，
-    # 每次都退回共享进程切权重，回想重放要等 3~7 秒）
-    used = {e["port"] for e in _SERVERS.values()}
+    if ent:
+        if ent.get("bad"):
+            return 0            # 之前失败过：不再尝试，交给共享进程
+        if ent.get("ready"):
+            return ent["port"]
+        return 0                # 正在后台加载：本次先走共享进程
+    alive = [e for e in _SERVERS.values() if not e.get("bad")]
+    if len(alive) >= _POOL_MAX:
+        return 0
+    port = _adopt_existing_pool(key)
+    if port:
+        return port
+    # 分配端口：避开自己登记过的、**已经被占**的
+    # （旧配置文件不再当作「占用」：启动时 _kill_stale_pools 已清掉残留 yaml）
+    used = {e.get("port") for e in _SERVERS.values()}
     port = _POOL_BASE_PORT
-    while port in used or _port_taken(port):
+    while port in used or _port_taken(port, timeout=0.3):
         port += 1
+        if port > _POOL_BASE_PORT + _POOL_SCAN:
+            return 0
     try:
         cfg = _write_pool_cfg(port, key)
         proc = subprocess.Popen(
@@ -958,22 +1138,63 @@ def _server_for(cid):
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             creationflags=0x08000000 if os.name == "nt" else 0,
         )
-        _SERVERS[key] = {"port": port, "proc": proc, "ready": False, "key": key}
-        import time
-        t0 = time.time()
-        while time.time() - t0 < READY_TIMEOUT_S:
-            if proc.poll() is not None:          # 子进程自己退了：别等满超时
-                _SERVERS.pop(key, None)
-                return 0
-            if _http_ok_port(port, timeout=1.5):
-                _SERVERS[key]["ready"] = True
-                return port
-            time.sleep(0.8)
-        _SERVERS[key]["bad"] = True
+        _SERVERS[key] = {"port": port, "proc": proc, "ready": False,
+                         "starting": True, "key": key}
+        _pool_log("语音进程池：后台启动 %s 进程（端口 %d）" % (key, port))
+        threading.Thread(target=_watch_pool, args=(key, port, proc),
+                         daemon=True, name="tts-pool-watch").start()
         return 0
     except Exception:
         _SERVERS.pop(key, None)
         return 0
+
+
+def warm(chars):
+    """后台预启动这些角色的常驻进程（进电子小说/切换角色时调；不阻塞、不占合成锁）。"""
+    if not _pool_enabled():
+        return 0
+    n = 0
+    for c in (chars or []):
+        try:
+            k = _char_key(c)
+            if not k:
+                continue
+            ent = _SERVERS.get(k)
+            if ent and (ent.get("ready") or ent.get("starting") or ent.get("bad")):
+                continue
+            _server_for(c)
+            n += 1
+        except Exception:
+            pass
+    return n
+
+
+def ready():
+    return bool(_ready)
+
+
+def pool_ready(char=""):
+    """这个角色的常驻进程能直接合成吗（能的话就不需要等共享进程）。"""
+    try:
+        ent = _SERVERS.get(_char_key(char))
+        return bool(ent and ent.get("ready") and not ent.get("bad"))
+    except Exception:
+        return False
+
+
+def ready_for(char=""):
+    """现在能合成这个角色的语音吗：共享进程或它的常驻进程任意一个就绪即可。"""
+    return bool(_ready) or pool_ready(char)
+
+
+def ensure_started_async():
+    """后台拉起共享进程：池进程已经能干活时，别让请求卡在「等共享进程加载」上。"""
+    if _ready or _starting:
+        return
+    try:
+        threading.Thread(target=start, daemon=True, name="tts-start").start()
+    except Exception:
+        pass
 
 
 def _write_pool_cfg(port, key):
@@ -1002,6 +1223,7 @@ def _write_pool_cfg(port, key):
 def _character_tts_for(key):
     """按角色目录名取权重（不依赖 _voice_char）"""
     try:
+        import characters
         d = os.path.join(characters.root(), key, "voice_model")
         m = _pick_weights(d)
         if m:
@@ -1056,6 +1278,13 @@ def _start_locked():
             return True
         except Exception:
             pass   # 复用失败就走重新启动
+    else:
+        # 本机没有服务 = 上次是崩溃/被杀退出的：先把残留的角色池进程清掉，
+        # 否则它们占着显存，这次再拉新的会越积越多（合成从 1~3 秒掉到 10~20 秒）。
+        try:
+            _kill_stale_pools()
+        except Exception:
+            pass
     try:
         cfg = os.path.join(GSV, "GPT_SoVITS", "configs", "tts_infer.yaml")
         _proc = subprocess.Popen(
@@ -1585,6 +1814,19 @@ def _has_pause_mark(text):
     return bool(text and "、" in text)
 
 
+def sanitize_ja(text):
+    """合成前的字符级兜底（2026-12-04）。
+
+    GPT-SoVITS 对 **U+301C「〜」（波浪线）** 会直接吐空 body（HTTP 200 但 0 字节 →
+    上层当失败、这句没声音）。剧本原文里有 281 处这种波浪线，是「很多语句没成功
+    合成语音」的主要来源之一。换成同形的全角 U+FF5E「～」就能正常念（实测）。
+    界面显示的原文不动，只改送进模型的这一份。
+    """
+    if not text:
+        return text
+    return str(text).replace("\u301c", "\uff5e")
+
+
 def _smooth_ja(text):
     """日语朗读前的「去读点」清理（2026-11-24 用户报「一句词一段词地吐」）。
 
@@ -1602,6 +1844,7 @@ def _smooth_ja(text):
     """
     if not text:
         return text
+    text = sanitize_ja(text)
     # 1) 先给「停顿型读点」打保护标记：前面一个字和后面一个字相同（老、老 / だ、だ）
     s = re.sub(r"(.)[、，,](?=\1)", lambda m: m.group(1) + "\u0001", text)
     # 2) 其余词间读点去掉（2026-11-24 的"一顿一顿"就是它们造成的）
@@ -1632,8 +1875,8 @@ def synthesize(text, lang="zh", timeout=SYNTH_TIMEOUT_S, emo="neutral", char="")
     排队时先看缓存，同一句重复播不会重复合成。
     """
     global _ready, _voice_char, _refs_sig
-    if not _ready:
-        return None
+    # 注意：这里不再要求「共享进程已就绪」——角色的常驻进程（池）自己就能合成。
+    # 共享进程只是 fallback，起来之前/没起来的角色走 _ensure_char_model 会返回失败。
     # 整段（覆盖角色 → 切权重 → 选参考 → 合成）都放在同一把锁里，
     # 否则两个角色并发合成时会串成「和纱的权重 + 雪菜的参考」。
     with _synth_lock:
@@ -1669,12 +1912,9 @@ def synthesize(text, lang="zh", timeout=SYNTH_TIMEOUT_S, emo="neutral", char="")
 
 def _synthesize_inner(text, lang, timeout, emo, port=0):
     global _last_err, _ready, _LAST_CACHE_KEY
-    if not _ready:
-        return None
     if lang == "ja":
         text = normalize_ja_names(text)
         text = _smooth_ja(text)          # 去词间读点：不然一句被切成十几段（见函数注释）
-    # 兜底：模型把 H 场面的拟声句标成了 calm/soft，这里按句子本身纠正
     if emo in ("calm", "soft", "neutral", "calm(平静)", "soft(温柔)", ""):
         if _looks_like_moan(text):
             emo = "H"
@@ -1809,6 +2049,19 @@ def _synthesize_inner(text, lang, timeout, emo, port=0):
                     _ready = False
                 return None
             if not _data:
+                # GPT-SoVITS 出错/被挤爆时返回的是**空 body**（不是 HTTP 错误）。
+                # 以前这里直接 return None → 这一句永远没声音；现在换一条参考再试，
+                # 并记日志（排查「很多语句没合成出来」时能对上是哪一句）。
+                _last_err = "语音服务返回空响应"
+                try:
+                    import applog
+                    applog.log("TTS 合成返回空（参考 %s/%s，第 %d 次），换参考重试"
+                               % (os.path.basename(os.path.dirname(ref_path)),
+                                  os.path.basename(ref_path), _attempt + 1), "WARN")
+                except Exception:
+                    pass
+                if _attempt < 2:
+                    continue
                 return None
             _peak = _wav_peak(_data)
             if _peak is None or _peak >= SILENT_PEAK:
@@ -1864,6 +2117,14 @@ def stop():
                     _p.kill()
                 except Exception:
                     pass
+        elif _ent.get("adopted"):
+            # 复用的旧进程（proc 为 None）：按端口找 pid 收掉，否则下次启动又留一堆
+            try:
+                _pid = _pid_on_port(_ent.get("port") or 0)
+                if _pid and _pid != os.getpid():
+                    _kill_pid(_pid)
+            except Exception:
+                pass
     _SERVERS.clear()
     _ready = False
 

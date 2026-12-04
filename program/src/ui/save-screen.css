@@ -147,13 +147,28 @@
   pointer-events: none; white-space: nowrap;
 }
 #saveScreen .saveSlot .sent img { height: 12px; width: auto; display: block; }
-/* 剧本回放存档的「剧情回放」标签：缩略图右上角 */
-#saveScreen .saveSlot .savetag {
-  position: absolute; right: 6px; top: 6px; height: 12px;
-  pointer-events: none;
+/* 剧本回放存档的**小说/剧本名**（2026-12-04 替换原来的「电子小说」类型标签）。
+   位置：时间戳右边同一行，字高与 .date 完全一致（10.382px），右边界 389（槽位 395 宽）。
+   容器固定宽 139px + overflow:hidden：太长时默认只显示开头（右端渐隐，不用省略号图片），
+   悬停槽位时由 savepages.js 的 rAF 跑马灯滚动完整名字，离开/换页/重绘会停并复位。 */
+#saveScreen .saveSlot .storytitle {
+  position: absolute; left: 250px; top: 11.5px;
+  width: 139px; height: 10.382px;
+  overflow: hidden; pointer-events: none; white-space: nowrap;
 }
-/* 标签用解包 UI 素材（T0100 行裁出来的 menu 字图），按 12px 高显示 */
-#saveScreen .saveSlot .savetag img { height: 12px; width: auto; display: block; }
+#saveScreen .saveSlot .storytitle img {
+  height: 10.382px; width: auto; display: block;
+  will-change: transform;
+}
+/* 截断时的右端渐隐（只在放不下时加 .clip） */
+#saveScreen .saveSlot .storytitle.clip {
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 12px), transparent);
+  mask-image: linear-gradient(to right, #000 calc(100% - 12px), transparent);
+}
+/* 跑马灯播放中去掉渐隐，末尾的字也能完整看清 */
+#saveScreen .saveSlot.marquee .storytitle {
+  -webkit-mask-image: none; mask-image: none;
+}
 #saveScreen .slot1 { left: 5.4px; top: 69.9px; }
 #saveScreen .slot2 { left: 5.4px; top: 129.9px; }
 #saveScreen .slot3 { left: 5.4px; top: 189.9px; }

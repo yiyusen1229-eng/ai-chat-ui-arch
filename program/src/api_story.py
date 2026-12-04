@@ -22,6 +22,20 @@ class StoryApi:
         q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
         sid = (q.get("id") or [""])[0]
         try:
-            return self._json(story_play.load_story(sid))
+            d = story_play.load_story(sid)
         except Exception as e:
             return self._json({"ok": False, "error": "%s: %s" % (type(e).__name__, e)})
+        # 进剧本时后台预热有语音模型的角色（和纱/雪菜）的常驻进程：
+        # 之前是播到第一句台词才在合成锁里加载模型（30~60 秒），前端等不到就整段没声。
+        # 用户看开头旁白的时候先把进程拉起来，播到台词时通常已经就绪。
+        try:
+            cids = sorted({str(m.get("cid") or "") for m in (d.get("messages") or [])
+                           if m.get("cid")})
+            if cids:
+                import threading
+                import tts_client
+                threading.Thread(target=tts_client.warm, args=(cids,),
+                                 daemon=True, name="tts-warm-story").start()
+        except Exception:
+            pass
+        return self._json(d)

@@ -26,8 +26,8 @@
     readMinMs: 2000,
     readMaxMs: 30000,
     prefetch: true,    /* 语音预热：按顺序把后面的句子合成进服务端缓存 */
-    prefetchAhead: 3   /* 只预热后面这几句：导入剧本几百句，全预热会一直占着 TTS 合成锁，
-                          当前这句反而要排在预热后面，听感就是「点了没声音」 */
+    prefetchAhead: 1   /* 只预热后面这 1 句：以前预 3 句会和当前句抢合成锁，
+                          播放请求排在预热后面 → 前端超时 → 整句没声音（2026-12-04 修） */
   };
 
   var state = {
@@ -73,6 +73,11 @@
   /* 这一句的日语原文（能配音才返回）：旧存档里 content 可能是中文，不能当日语念 */
   function jaOf(m) {
     var ja = cleanText(m && m.ja);
+    /* 剧本原文里有的行是「『台词』＋叙述尾巴」（例：‘『今から練習するから…』と…’）：
+       配音只念引号里的那句，别把「』と…」这种叙事尾巴也念出来
+       （否则 TTS 末尾会多出莫名其妙的「と…」）。引号里的内容不够念时才用整串。 */
+    var q = String((m && m.ja) || "").match(/^[「『]([\s\S]*?)[」』]/);
+    if (q && q[1] && hasKana(q[1])) ja = cleanText(q[1]);
     if (!ja && hasKana(cleanText(m && m.content))) ja = cleanText(m.content);
     return (ja && hasKana(ja)) ? ja : "";
   }
@@ -273,15 +278,50 @@
     });
   }
 
-  /* 自动播放时把这一句剩下的页也翻完 */
+  /* 自动播放时把这一句剩下的页也翻完。
+     2026-12-04 修「突然跳过一大段」：renderPage() 要先等字模图生成/加载，
+     nextPage() 却立刻返回 true、此时 typing 还是 false，waitTyping 马上通过 →
+     自动模式会在图片还没出来时连续 nextPage，整句剩下的页全被跳过。
+     现在每翻一页都等新页真正开始出字（wt-text 提供 pageBusy / nextPageAsync 时用它们，
+     没提供就退化成短暂轮询）。 */
+  function pageSettling() {
+    return new Promise(function (res) {
+      var t0 = Date.now();
+      (function poll() {
+        var busy = false;
+        try { busy = !!(WA2.text && WA2.text.pageBusy && WA2.text.pageBusy()); } catch (e) { busy = false; }
+        if (busy) {
+          if (Date.now() - t0 > 2500) return res(true);
+          return setTimeout(poll, 25);
+        }
+        /* 新页要么已经开始打字，要么给了 220ms 还没动静（极短页 / 退化情况） */
+        if (isTyping() || Date.now() - t0 > 220) return res(true);
+        setTimeout(poll, 25);
+      })();
+    });
+  }
+
+  function nextPageWait() {
+    try {
+      if (WA2.text && typeof WA2.text.nextPageAsync === "function") {
+        return Promise.resolve(WA2.text.nextPageAsync()).then(function (r) { return !!r; });
+      }
+      var more = !!(WA2.text && WA2.text.nextPage && WA2.text.nextPage());
+      if (!more) return Promise.resolve(false);
+      return pageSettling().then(function () { return true; });
+    } catch (e) {
+      return Promise.resolve(false);
+    }
+  }
+
   function turnPages() {
     return new Promise(function (res) {
       var guard = 0;
       (function loop() {
-        var more = false;
-        try { more = !!(WA2.text && WA2.text.nextPage && WA2.text.nextPage()); } catch (e) { more = false; }
-        if (!more || ++guard > 20) return res(true);
-        waitTyping().then(loop);
+        nextPageWait().then(function (more) {
+          if (!more || ++guard > 30) return res(true);
+          waitTyping().then(loop);
+        });
       })();
     });
   }
@@ -336,15 +376,15 @@
     state.voiceBusy = !!(m && m.role === "assistant" && !(opt && opt.mute) && jaOf(m));
     state.pending = p;
     state.pendingDone = false;
-    /* 预热窗口跟着当前句前进（只预后面几小句）；稍微晚一点再发，让当前句的
-       语音请求先排到 TTS 队列前面（以前 start() 里先预热，当前句要排到最后）。 */
+    /* 预热窗口跟着当前句前进（只预后面 1 句）；晚 1.2 秒再发，让当前句的语音请求
+       先排进 TTS 队列（以前 600ms 就开始预 3 句，当前句反而排在后面等）。 */
     if (state._pfTimer) { clearTimeout(state._pfTimer); state._pfTimer = null; }
     if (!state.ff && m && m.role === "assistant" && !(opt && opt.mute) && jaOf(m)) {
       state._pfTimer = setTimeout(function () {
         state._pfTimer = null;
         if (!state.active || state.ff || state.idx !== i) return;
         try { prefetchStart(i); } catch (e) {}
-      }, 600);
+      }, 1200);
     }
     Promise.resolve(p).then(function () {
       state.voiceBusy = false;
@@ -447,22 +487,25 @@
       if (_m.hs === 0) hs = 0;
       else if (_m.hs === 1 || _m.hscene) hs = 1;
     }
+    var _voiced = 0;              // 已经排队的「有语音」句数（只数有 ja 的）
+    var _scan = 0;                // 扫描过的句数上限（旁白可能连续几十句）
     (function walk(i, hsNow) {
       if (!state.prefetching || !state.active || bid !== state.buildId) return;
       var list = lines();
       if (i >= list.length) { state.prefetching = false; return; }
-      /* 只预热当前句后面的几小句：剧本几百句全预热会一直占着 TTS 合成锁 */
-      if (i > from + (C.prefetchAhead || 3)) { state.prefetching = false; return; }
+      /* 只预热当前句后面的「下一句有语音的台词」：
+         剧本 85% 是旁白，按行数算窗口的话经常预到旁白上、真正要念的那句反而没预。
+         往后最多扫 12 行、最多排 1 句（C.prefetchAhead），太多了会和当前句抢合成锁。 */
+      if (_voiced >= (C.prefetchAhead || 1) || ++_scan > 12) { state.prefetching = false; return; }
       /* 已经播过的不用预热 */
       if (i <= state.idx) { setTimeout(function () { walk(i + 1, hsNow); }, 0); return; }
-      /* 当前句还在等语音：让路，过一会儿再看 */
-      if (state.voiceBusy) { setTimeout(function () { walk(i, hsNow); }, 150); return; }
       var m = list[i] || {};
       if (m.hs === 0) hsNow = 0;
       else if (m.hs === 1 || m.hscene) hsNow = 1;
       var ja = (m.role === "assistant") ? jaOf(m) : "";
       if (!ja || state.prefetched[i]) { setTimeout(function () { walk(i + 1, hsNow); }, 0); return; }
       state.prefetched[i] = 1;
+      _voiced++;
       var f = window.fetch || (typeof fetch !== "undefined" ? fetch : null);
       if (!f) { state.prefetching = false; return; }
       /* 回放长句是按句读分段念的（wt-voice.speakReplyChunks）：这里只预第一段 ——
@@ -483,7 +526,13 @@
         ci++;
         var done = function () { setTimeout(nextChunk, 0); };
         try {
-          var r = url ? f(url) : null;
+          /* 走 WA2.voice.prefetchUrl：和正式播放共用 URL 缓存，不会同一句合成两遍
+             （以前这里直接 fetch，播放时 fetchVoice 不知道已经请求过，重复合成、重复排队）。 */
+          var r = null;
+          if (url) {
+            if (WA2.voice && WA2.voice.prefetchUrl) r = WA2.voice.prefetchUrl(url);
+            else r = f(url);
+          }
           if (r && r.then) r.then(done, done);
           else done();
         } catch (e) { done(); }

@@ -328,9 +328,14 @@
         : Promise.resolve().then(function () {
             renderNow();      /* 旁白 / 你的台词：先显示 */
             if (_instant) return;   /* 快进：不等阅读时间 */
-            /* 导入剧本回放：几百句长散文，逐句再按字数等（_readMs 最多 30 秒）会让
-               自动播放像卡死一样；打字动画本身就是阅读节奏，这里只留一点点停顿。 */
-            if (_rpl) return new Promise(function (res) { setTimeout(res, 500); });
+            /* 导入剧本回放：以前固定只停 0.5 秒（想治「自动播放像卡死」），
+               结果几十句长旁白会 0.5 秒一句地闪过去 —— 用户看到的就是
+               「突然跳过一大段」（2026-12-04 报）。现在按字数给阅读时间，
+               长句多停、短句少停，但仍有上限。 */
+            if (_rpl) {
+              var _rpMs = Math.min(5000, Math.max(700, (shown || "").length * 55));
+              return new Promise(function (res) { setTimeout(res, _rpMs); });
+            }
             return new Promise(function (res) { setTimeout(res, _readMs); });  /* 再留阅读时间 */
           });
       // 立绘表情随情绪变，服装与场景只在模型明确标记时切换

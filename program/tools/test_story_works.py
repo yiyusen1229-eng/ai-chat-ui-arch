@@ -33,6 +33,7 @@ sys.path.insert(0, os.path.join(PROGRAM, "src"))
 
 import story_works  # noqa: E402
 import story_cast  # noqa: E402
+import story_emotion  # noqa: E402
 import story_speakers  # noqa: E402
 
 # 把输出都指到临时目录（模块常量是 import 时算的）
@@ -178,6 +179,19 @@ check("第 3 行只换立绘（背景/CG 不变）", "bg" not in fx2 and fx2.get
 check("第 4 行不清立绘，BGM 41 缺失时不动当前 BGM（不写错的曲目）",
       "bgm" not in (msgs[3].get("fx") or {}), msgs[3].get("fx"))
 check("第 5 行没有 fx（什么都没变）", "fx" not in msgs[4] or not msgs[4]["fx"], msgs[4].get("fx"))
+
+# ---- 2.3 逐句情绪：配音行按上下文标，旁白保持 calm，标签必须在 tts_client 词表内
+print("\n[情绪]")
+check("每条 message 都有 emo", all(m.get("emo") for m in msgs))
+check("旁白行 emo = calm", all(m.get("emo") == "calm" for m in msgs if m.get("narr")))
+_voice = [m for m in msgs if m.get("ja") and m.get("cid")]
+_bad = [m for m in _voice
+        if m["emo"] not in story_emotion.ALLOWED.get(m["cid"], story_emotion.UNKNOWN_ALLOWED)]
+check("配音行的 emo 都在该角色的参考音频词表里", not _bad,
+      [(m.get("speaker"), m.get("emo")) for m in _bad])
+_before = [m["emo"] for m in _voice]
+story_emotion.annotate_messages(msgs)
+check("标注是确定性的（重跑结果不变）", [m["emo"] for m in _voice] == _before)
 
 # ---- 2.5 人工说话人标注（电子小说原文没有说话人，靠标注文件补）
 print("\n[说话人标注]")
