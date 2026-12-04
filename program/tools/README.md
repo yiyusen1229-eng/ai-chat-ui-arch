@@ -21,6 +21,8 @@
 | `test_import_cg.py` | 导入/匹配回归（增量导入不冲旧目录、已有的地点不被别名抢） | 改 `import_cg.py` / `scene_cg.match` |
 | `test_scene_judge.py` | 场景判定器单测（大致匹配/不变/胡答/关思考/完整场景名） | 改 `_judge_scene` 或场景提示词 |
 | `build_story_index_v2.py` | 从 `other/dev/dataset/L2_scene.jsonl` 重建 `src/story_index.json.gz` | 换了剧本数据 |
+| `story_works.py` | 作品逐句演出 → 播放器数据（素材转 webp/ogg 到 `res/assets/story/` + `<data>/story/<id>.json`，`--list/--assets-only/--stories-only/--force`） | 改剧本/素材 |
+| `story_emotion.py` | 给剧本每句标 emotion（确定性规则 + 上下文；写回 `story/<id>.json` 的 `emo`，`story_works` 重建时也会调用）；`--report/--dry-run/--sample` | 剧本语音「平」/ 改标注规则 |
 | `bake_ui_text.py` | 固定文案 → `res/assets/ui/text/*.png` | 改界面文案 |
 | `bake_cost_ui.py` | 花费栏字模（数字/字母单独排版） | 改花费栏 |
 | `bake_page_cursor.py` | 对话框末尾的翻页图标（原版 page_02 的 120 帧 → 横向精灵图） | 换图标 / 重新烤素材 |
