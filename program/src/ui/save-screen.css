@@ -167,9 +167,13 @@
   height: 15px; width: auto; max-width: none; display: block;
   flex: 0 0 auto;
 }
-/* 第二张同图 + 间距只在放不下（.loopable）时显示，用来接上循环 */
+/* 第二张同图 + 间距只在放不下（.loopable）时显示，用来接上循环。
+   ⚠ .stB 必须保持「和第一张一样大」——以前这条选择器把 .stB 也写成了 36px×1px，
+   结果滚到后面会出现一个压扁的字从顶上飘过、然后重新开始（用户 2026-12-04 报）。
+   只有 .stGap（两张图之间的空白）才是 36px 宽、1px 高。 */
+#saveScreen .saveSlot .storytitle .stB,
 #saveScreen .saveSlot .storytitle .stGap { display: none; }
-#saveScreen .saveSlot .storytitle.loopable .stB,
+#saveScreen .saveSlot .storytitle.loopable .stB { display: block; }
 #saveScreen .saveSlot .storytitle.loopable .stGap {
   display: block; flex: 0 0 36px; width: 36px; height: 1px;
 }
