@@ -242,18 +242,24 @@
     pageStarted();                   /* 这一页已经整段可见，别让等「新页开始」的调用方卡住 */
   }
 
-  /* 只显示前 k 个字。返回 false 仅表示「没有图，裁剪不了」，此时调用方退回逐字文字。
-     ⚠ 几何对不上**不再**返回 false：以前那样会让整页文字瞬间全出来（用户报的「一下全出来」）。 */
-  function revealTo(el, text, k) {
+  /* 把「已显示到第 pos 个字」应用到 clip-path（pos 可以带小数，单位=字）。
+     为什么支持小数：以前每 30ms 蹦一个字，看着一顿一顿；现在每帧按时间累计、把裁剪边
+     连续往前推，出字是平滑滑出来的（2026-12-04 用户报「对话框出字还是很不流畅」）。
+     一律用像素坐标：clip-path 的百分比按 #msgText 盒子（780px）算，而图只有 ~353px，
+     用自然像素百分比会把裁剪点放大 2.2 倍（打几个字整段就出来了）。 */
+  function _clipAt(el, text, pos) {
     const img = el.querySelector("img");
     if (!img || !img.naturalWidth) return false;
     const W = img.naturalWidth, H = img.naturalHeight;
-    if (k >= text.length) {
+    if (pos >= text.length) {
       el.style.clipPath = ""; el.style.webkitClipPath = "";
       return true;
     }
-    /* 一律用像素坐标：clip-path 的百分比按 #msgText 盒子（780px）算，而图只有 ~353px，
-       用自然像素百分比会把裁剪点放大 2.2 倍（打几个字整段就出来了）。 */
+    if (!(pos > 0)) {
+      const z = "polygon(0px 0px, 0px 0px, 0px 0px)";
+      el.style.clipPath = z; el.style.webkitClipPath = z;
+      return true;
+    }
     const cw = img.clientWidth;
     const chh = img.clientHeight;
     const sx = (cw > 0) ? cw / W : (parseFloat(window.TEXT_SCALE) || 0.625);
@@ -266,13 +272,9 @@
        最后一行字数少时整张图会比一行窄（8 字只有 228px），那样会把步进压成 1/3。 */
     const advance = CHAR_ADV * sx;
     const fmt = function (v) { return (Math.round(v * 100) / 100) + "px"; };
-    if (k <= 0) {
-      const z = "polygon(0px 0px, 0px 0px, 0px 0px)";
-      el.style.clipPath = z; el.style.webkitClipPath = z;
-      return true;
-    }
-    const line = Math.floor((k - 1) / PER_LINE);
-    const col = ((k - 1) % PER_LINE) + 1;
+    const line = Math.floor(pos / PER_LINE);
+    if (line >= lines) { el.style.clipPath = ""; el.style.webkitClipPath = ""; return true; }
+    const col = pos - line * PER_LINE;               /* 0 ~ 20，连续值 */
     const y0 = Math.min(Math.max(0, imgHpx - 1), line * lineH);
     const y1 = Math.min(imgHpx, (line + 1) * lineH);
     const x1 = Math.min(imgWpx, col * advance + advance * 0.15);  /* 末字右侧留一点描边 */
@@ -283,30 +285,53 @@
     return true;
   }
 
-  /* 真正开始逐字揭示（图已解码） */
+  /* 兼容旧调用：只显示前 k 个字（整数）。返回 false 仅表示「没有图，裁剪不了」 */
+  function revealTo(el, text, k) {
+    return _clipAt(el, text, k);
+  }
+
+  /* 真正开始逐字揭示（图已解码）：
+     每帧按 elapsed 反查「该显示到第几个字（小数）」→ 连续推进裁剪边，不再一格一格蹦。 */
   function _begin(el, text, sp, gen) {
     if (gen !== revealGen) return;
     revealEl = el;
     fullText = text;
-    if (!revealTo(el, text, 0)) { legacyTypewriter(text); return; }
+    if (!_clipAt(el, text, 0)) { legacyTypewriter(text); return; }
     typing = true;
     const times = buildSchedule(text, sp);
-    let shown = 0;
+    const len = text.length;
+    const total = times[len] || 1;
+    let shownPos = 0;
     let t0 = -1;
     let signaled = false;
+    /* elapsed → 显示到第几个字（可带小数）：在 times[k]~times[k+1] 之间线性插值，
+       所以标点处的时间停顿变成「慢慢滑出下一个字」，而不是画面完全冻住一下。 */
+    function posAt(elapsed) {
+      if (elapsed >= total) return len;
+      if (elapsed <= 0) return 0;
+      var lo = 0, hi = len;
+      while (lo + 1 < hi) {
+        var mid = (lo + hi) >> 1;
+        if (times[mid] <= elapsed) lo = mid; else hi = mid;
+      }
+      var tA = times[lo], tB = times[lo + 1];
+      var f = (tB > tA) ? (elapsed - tA) / (tB - tA) : 1;
+      if (f < 0) f = 0;
+      if (f > 1) f = 1;
+      return lo + f;
+    }
     const frame = function (ts) {
       if (revealEl !== el || revealGen !== gen) return;
       if (t0 < 0) t0 = ts;
-      const elapsed = ts - t0;
-      let target = 0;
-      while (target < text.length && times[target + 1] <= elapsed) target++;
-      if (target > shown + MAX_CHARS_PER_FRAME) target = shown + MAX_CHARS_PER_FRAME;
-      if (target > shown) {
-        shown = target;
-        revealTo(el, text, shown);
+      var target = posAt(ts - t0);
+      /* 主线程卡过之后别一帧补一大段（那又会变成「一下全出来」） */
+      if (target > shownPos + MAX_CHARS_PER_FRAME) target = shownPos + MAX_CHARS_PER_FRAME;
+      if (target > shownPos) {
+        shownPos = target;
+        _clipAt(el, text, shownPos);
         if (!signaled) { signaled = true; pageStarted(); }   /* 首字出来 = 新页真的开始了 */
       }
-      if (shown >= text.length) { _finishReveal(el); return; }
+      if (shownPos >= len) { _finishReveal(el); return; }
       revealRAF = window.requestAnimationFrame(frame);
     };
     revealRAF = window.requestAnimationFrame(frame);
