@@ -49,6 +49,18 @@
   };
   window.__storyTitle = function (sid) { return (sid && STORY_TITLE[sid]) || String(sid || ""); };
 
+  /* 剧本 id → 原作菜单里的标题字图（`assets/menu/n0..n8.png`，tools/make_menu_assets.py
+     从 T0100 裁出来的那一套，和「电子小说」列表里显示的是同一张图）。
+     存档槽要显示小说名时用这个，不要用字模现画（用户 2026-12-04 要求「用原 ui」）。 */
+  var STORY_MENU = {
+    "5400": "n0", "7300": "n1", "5000": "n2", "7000": "n3", "5300": "n4",
+    "7100": "n5", "5200": "n6", "7200": "n7", "5100": "n8"
+  };
+  window.__storyMenuAsset = function (sid) {
+    var k = STORY_MENU[String(sid || "")];
+    return k ? ("assets/menu/" + k + ".png") : "";
+  };
+
   function toast(msg, ms) {
     try { if (window.__toast) window.__toast(msg, ms || 2400); } catch (e) {}
   }
@@ -163,5 +175,5 @@
     return WA2.replay.startWith(sl, idx || 0);
   };
 
-  WA2.story = { play: play, map: STORY_MAP };
+  WA2.story = { play: play, map: STORY_MAP, menuAsset: window.__storyMenuAsset };
 })();

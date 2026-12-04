@@ -51,23 +51,24 @@
     return h;
   }
 
-  /* ---------- 剧本名（槽位右上角）：与时间戳同字号，太长时悬停跑马灯 ----------
-     用户 2026-12-04 要求：存档槽不再显示「电子小说」类型标签，改显示小说/剧本名；
-     位置在时间戳右边同一行（槽位 395x60 内 left 250、top 11.5、右边界 389）。
-     字模和首句同源（/api/text?plain=1），按 10.382px 高显示，和 .date 一样大。 */
-  var TITLE_H = 10.382;      // 与 .date 字高一致（见 save-screen.css）
-  var TITLE_W = 139;         // 容器宽（250 → 389）；界面隐藏时 clientWidth 为 0，用它兜底
-  var MQ_SPEED = 22;         // 跑马灯速度 px/s（20~25，慢一点看得清）
-  var MQ_HOLD = 600;         // 滚到末尾停留 600ms
-  var MQ_BACK = 420;         // 回位用时
-  var MQ_GAP = 260;          // 一轮结束到下一轮开始的间隔
+  /* ---------- 剧本名（槽位右上角）：用原作 UI 的标题字图 + 循环滚动 ----------
+     用户 2026-12-04 要求：
+       1) 标题不要用字模现画，改用**原作 UI** —— 电子小说菜单里那套标题字图
+          `assets/menu/n0..n8.png`（tools/make_menu_assets.py 从 T0100 裁的，就是游戏原图）；
+       2) 放不下时滚动，而且是**循环滚动**（一张图滚出去、下一张接着进来，不停顿、不回弹）。
+     位置：时间戳右边（槽位 395x60 内 left 250、宽 139、top 11.5），字图按 15px 高显示
+     —— 和「电子小说」菜单列表同尺寸，底边刚好到首句那一行上沿（26.5）不压字。 */
+  var TITLE_H = 15;         // 原作菜单列表的标题字图高度（CSS px）
+  var TITLE_W = 139;        // 容器宽（250 → 389）；界面隐藏时 clientWidth 为 0，用它兜底
+  var MQ_SPEED = 26;        // 循环滚动速度 px/s（慢一点看得清）
+  var MQ_GAP = 36;          // 两张标题图之间的间距（CSS px，无缝循环用）
 
   /* 标题图的显示宽（**CSS px**，和容器 clientWidth 同一坐标）。
      舞台 #stage 被 fitStage() 用 scale(sx,sy) 缩过，getBoundingClientRect 是屏幕像素，
      所以要按「容器 rect 宽 / 容器 clientWidth」把 X 方向缩放除掉再比，否则差几像素的
      短标题会被误判成放不下。界面没显示（rect=0）时按 PNG 固有比例换算。 */
   function titleImgWidth(box) {
-    var im = box && box.querySelector("img");
+    var im = box && box.querySelector(".storytitleTrack img");
     if (!im) return 0;
     var r = im.getBoundingClientRect();
     if (r.width > 0) {
@@ -80,7 +81,7 @@
     return 0;
   }
 
-  /* 放得下 → 静止显示、不加渐隐；放不下 → 加 .clip（右端渐隐，默认只露开头） */
+  /* 放得下 → 静止只显示一张；放不下 → 加 .loopable（显示第二份图，悬停时无缝循环滚动） */
   function syncTitleOverflow(el) {
     var box = el.querySelector(".storytitle");
     if (!box) return;
@@ -88,51 +89,44 @@
     var iw = titleImgWidth(box);
     if (!iw) return;                       // 图还没 load：等 load 回调再量
     var over = iw > cw + 0.5;
-    box.classList.toggle("clip", over);
-    if (!over) stopMarquee(el);            // 短名不需要跑马灯
+    box.classList.toggle("loopable", over);
+    if (!over) stopMarquee(el);            // 短名不用滚
+    else if (el.matches && el.matches(":hover")) startMarquee(el);   /* 图 load 晚于悬停时补开 */
   }
 
-  /* 停掉跑马灯并复位（离开槽位 / 换页 / 重绘 / 换标题时都要调） */
+  /* 停掉滚动并复位（离开槽位 / 换页 / 重绘 / 换标题时都要调） */
   function stopMarquee(el) {
     if (!el) return;
     if (el._mqRaf) { cancelAnimationFrame(el._mqRaf); el._mqRaf = 0; }
     el._mqOn = false;
     el.classList.remove("marquee");
-    var box = el.querySelector(".storytitle");
-    var im = box && box.querySelector("img");
-    if (im) im.style.transform = "";
+    var tr = el.querySelector(".storytitleTrack");
+    if (tr) tr.style.transform = "";
   }
 
-  /* 跑马灯：整行从当前位置匀速左移到「末尾对齐容器右边」→ 停 0.6s → 平滑回位 → 循环 */
+  /* 循环滚动：track = [图A][间距][图B]，整体匀速左移；走完「图A+间距」的宽度就从 0
+     重新开始 —— 图B 正好顶到图A 原来的位置，看起来是连续不断的循环，没有停顿和回弹。 */
   function startMarquee(el) {
     if (!el) return;
     stopMarquee(el);
     var box = el.querySelector(".storytitle");
-    var im = box && box.querySelector("img");
-    if (!im) return;
+    var tr = box && box.querySelector(".storytitleTrack");
+    if (!tr || !box.classList.contains("loopable")) return;
     var cw = box.clientWidth;
     var iw = titleImgWidth(box);
-    if (!cw || !iw || iw <= cw + 0.5) return;   // 放得下：静止
-    var dist = cw - iw;                        // 负数：整体左移，末尾贴住容器右边
-    var fwd = Math.max(1, Math.abs(dist) / MQ_SPEED * 1000);
-    var cycle = fwd + MQ_HOLD + MQ_BACK + MQ_GAP;
+    if (!cw || !iw || iw <= cw + 0.5) return;      // 放得下：静止
+    var span = iw + MQ_GAP;                       // 一张图 + 间距 = 循环周期长度
+    var cycleMs = Math.max(1200, span / MQ_SPEED * 1000);
     el._mqOn = true;
     el.classList.add("marquee");
     var t0 = 0;
     function frame(now) {
       if (!el._mqOn || !el.isConnected) return;
-      if (!box.clientWidth) { stopMarquee(el); return; }   // 界面被关掉/槽位隐藏：停并复位
+      if (!box.clientWidth) { stopMarquee(el); return; }   // 界面关掉/槽位隐藏：停并复位
       if (!t0) t0 = now;
-      var t = (now - t0) % cycle, x = 0;
-      if (t < fwd) {
-        x = dist * (t / fwd);                              // 匀速向左滚
-      } else if (t < fwd + MQ_HOLD) {
-        x = dist;                                          // 末尾停留
-      } else if (t < fwd + MQ_HOLD + MQ_BACK) {
-        var u = (t - fwd - MQ_HOLD) / MQ_BACK;
-        x = dist * (1 - u * u);                            // 平滑回位
-      }
-      im.style.transform = "translateX(" + x.toFixed(2) + "px)";
+      var t = (now - t0) % cycleMs;
+      var x = t / cycleMs * span;                   // 0 → span，然后回到 0（无缝）
+      tr.style.transform = "translateX(" + (-x).toFixed(2) + "px)";
       el._mqRaf = requestAnimationFrame(frame);
     }
     el._mqRaf = requestAnimationFrame(frame);
@@ -181,28 +175,42 @@
         : "";
     }
     /* 剧本回放存档：右上角显示小说/剧本名（用户 2026-12-04 明确不要再显示
-       「电子小说」类型标签）。用 /api/text 补丁字模渲染，和首句同一字体来源。
-       旧剧本存档没有 title 时宁可不显示，也不退回类型标签。 */
+       「电子小说」类型标签）。标题用**原作 UI 的标题字图**（assets/menu/n0..n8.png，
+       和电子小说菜单列表同一套），不再用 /api/text 字模现画。
+       旧剧本存档没有对应字图（没 title / 不是那 9 部）时宁可不显示，也不退回类型标签。 */
     var ti = el.querySelector(".storytitle");
-    var ttl = (d.story && d.story.id) ? String(d.story.title || "").replace(/\s+/g, " ").trim() : "";
-    if (ttl) {
+    var sid = (d.story && d.story.id) ? String(d.story.id) : "";
+    var asset = (sid && window.__storyMenuAsset) ? String(window.__storyMenuAsset(sid) || "") : "";
+    if (asset) {
       if (!ti) {
         ti = document.createElement("div");
         ti.className = "storytitle";
         el.appendChild(ti);
       }
-      /* 裁断参数：默认 per_line=20 会把长标题折成两行、缩到 10px 高后字反而更小，
-         单行跑马灯也没法滚 —— 传大 per_line/max_width 强制烤成单行（同一套字模）。 */
-      var tsrc = "/api/text?text=" + encodeURIComponent(ttl) +
-                 "&plain=1&chars_per_line=160&max_width=8000";
-      if (ti.getAttribute("data-src") !== tsrc) {
+      if (ti.getAttribute("data-src") !== asset) {
         stopMarquee(el);
-        ti.setAttribute("data-src", tsrc);
-        ti.innerHTML = '<img src="' + tsrc + '" alt="">';
-        var tim = ti.querySelector("img");
-        if (tim) {
-          tim.addEventListener("load", function () { syncTitleOverflow(el); });
-          if (tim.complete) syncTitleOverflow(el);
+        ti.setAttribute("data-src", asset);
+        /* 同一张图放两份（中间留 MQ_GAP 间距）：悬停时无缝循环滚动用第二份接上 */
+        ti.innerHTML = '<div class="storytitleTrack">' +
+          '<img class="stA" src="' + asset + '" alt="">' +
+          '<i class="stGap"></i>' +
+          '<img class="stB" src="' + asset + '" alt="">' +
+          '</div>';
+        var tims = ti.querySelectorAll("img");
+        var _measured = false;
+        var _measure = function () {
+          if (_measured) return;
+          _measured = true;
+          syncTitleOverflow(el);
+        };
+        for (var _k = 0; _k < tims.length; _k++) {
+          tims[_k].addEventListener("load", _measure);
+          tims[_k].addEventListener("error", function () {
+            /* 字图缺失（资源补丁没导入等）：别留破图，直接不显示 */
+            stopMarquee(el);
+            ti.remove();
+          });
+          if (tims[_k].complete) _measure();
         }
       } else {
         syncTitleOverflow(el);

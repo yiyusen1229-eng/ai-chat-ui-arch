@@ -148,26 +148,29 @@
 }
 #saveScreen .saveSlot .sent img { height: 12px; width: auto; display: block; }
 /* 剧本回放存档的**小说/剧本名**（2026-12-04 替换原来的「电子小说」类型标签）。
-   位置：时间戳右边同一行，字高与 .date 完全一致（10.382px），右边界 389（槽位 395 宽）。
-   容器固定宽 139px + overflow:hidden：太长时默认只显示开头（右端渐隐，不用省略号图片），
-   悬停槽位时由 savepages.js 的 rAF 跑马灯滚动完整名字，离开/换页/重绘会停并复位。 */
+   用**原作 UI 的标题字图**（assets/menu/n0..n8.png，电子小说菜单列表同一套），
+   不再用 /api/text 字模现画。位置：时间戳右边，left 250、宽 139、右边界 389。
+   字图按 15px 高显示（菜单列表同尺寸，底边 26.5 正好到首句上沿，不压字）；
+   放不下时由 savepages.js 的 rAF 做**无缝循环滚动**（两张同图首尾相接），
+   悬停槽位才滚，离开/换页/重绘会停并复位。 */
 #saveScreen .saveSlot .storytitle {
   position: absolute; left: 250px; top: 11.5px;
-  width: 139px; height: 10.382px;
+  width: 139px; height: 15px;
   overflow: hidden; pointer-events: none; white-space: nowrap;
 }
-#saveScreen .saveSlot .storytitle img {
-  height: 10.382px; width: auto; display: block;
+#saveScreen .saveSlot .storytitleTrack {
+  display: flex; align-items: flex-start;
   will-change: transform;
 }
-/* 截断时的右端渐隐（只在放不下时加 .clip） */
-#saveScreen .saveSlot .storytitle.clip {
-  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 12px), transparent);
-  mask-image: linear-gradient(to right, #000 calc(100% - 12px), transparent);
+#saveScreen .saveSlot .storytitle img {
+  height: 15px; width: auto; max-width: none; display: block;
+  flex: 0 0 auto;
 }
-/* 跑马灯播放中去掉渐隐，末尾的字也能完整看清 */
-#saveScreen .saveSlot.marquee .storytitle {
-  -webkit-mask-image: none; mask-image: none;
+/* 第二张同图 + 间距只在放不下（.loopable）时显示，用来接上循环 */
+#saveScreen .saveSlot .storytitle .stGap { display: none; }
+#saveScreen .saveSlot .storytitle.loopable .stB,
+#saveScreen .saveSlot .storytitle.loopable .stGap {
+  display: block; flex: 0 0 36px; width: 36px; height: 1px;
 }
 #saveScreen .slot1 { left: 5.4px; top: 69.9px; }
 #saveScreen .slot2 { left: 5.4px; top: 129.9px; }
